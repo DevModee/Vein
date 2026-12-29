@@ -1,54 +1,94 @@
 # Vein
 
-Terminal nativa y personal, escrita en [Blood](https://blood-lang.org). Venas agrupadas por proyecto, paneles que se dividen, sesiones que vuelven al abrir y una vista del uso de Claude Code y Codex leída de este equipo.
+A native terminal written in [Blood](https://blood-lang.org). Tabs are called veins and are grouped by project, panes split, your session comes back when you open it, and a local view shows how much you use Claude Code and Codex. No Electron, no account, no telemetry.
 
-![Vein](brand/vein-icon.svg)
+![Vein with two panes, a git log and a diff](docs/vein.png)
 
-## Instalar
+## Install
 
-Hace falta Blood 0.0.25.
+Download the file for your system from [Releases](https://github.com/DevModee/Vein/releases).
 
-Windows:
+**Windows, x86_64.** Unzip `vein-windows-x86_64.zip` and double-click `Install.cmd`. Vein appears in the Start menu, as `vein` in Win+R and as "Open in Vein" when you right-click a folder. No administrator rights needed. `Install.cmd -NoExplorer` skips the right-click entry and `Install.cmd -Uninstall` removes Vein but keeps your session and settings. The program is not signed, so SmartScreen may warn you the first time.
+
+**macOS 15 or later, Apple Silicon.** Unzip `vein-macos-arm64.zip` and move `Vein.app` to Applications. It is not notarized by Apple, so macOS blocks it until you run:
+
+    xattr -dr com.apple.quarantine /Applications/Vein.app
+
+**Linux, x86_64 and arm64.** It needs a Vulkan driver. The builds are made on Ubuntu 24.04.
+
+    tar xzf vein-linux-x86_64.tar.gz
+    ./vein-linux-x86_64/install.sh
+
+It installs in `~/.local` and `install.sh --uninstall` removes it.
+
+Vein is developed and tried by hand on Windows 11. The macOS and Linux builds are only compiled, tested and opened by [GitHub Actions](.github/workflows/build.yml), so please open an issue if something breaks there.
+
+## Settings
+
+`Ctrl+,` opens them, or `⌘,` on macOS. Changes apply right away.
+
+![The appearance settings](docs/settings.png)
+
+- **Appearance**: 11 themes, English or Spanish, interface size and font, rounded corners, sidebar width, animations.
+- **Colors**: accent, background, text, cursor, selection and the 16 terminal colors.
+- **Terminal**: font, text size, line height, ligatures, margin, cursor, lines to remember, shell and starting folder.
+- **Behavior**: what to restore, when to ask first, how to copy and paste.
+- **Shortcuts**: click one and press the new keys.
+
+Everything is kept in `settings.json`, in the data folder.
+
+![The same window with the Tokyo Night theme](docs/tokyo-night.png)
+
+## Shortcuts
+
+| Action | Windows and Linux | macOS |
+|---|---|---|
+| New vein | Ctrl+Shift+T | ⌘T |
+| New vein in a folder | Ctrl+Shift+O | ⌘O |
+| Reopen a closed vein | Ctrl+Shift+H | ⇧⌘H |
+| Close pane | Ctrl+Shift+W | ⌘W |
+| Next, previous vein | Ctrl+Tab, Ctrl+Shift+Tab | ⌃⇥, ⌃⇧⇥ |
+| Go to vein 1 to 9 | Ctrl+1 to Ctrl+9 | ⌘1 to ⌘9 |
+| Split right, down | Alt+Shift++, Alt+Shift+- | ⌘D, ⇧⌘D |
+| Move between panes | Alt+arrows | ⌥⌘+arrows |
+| Command palette | Ctrl+Shift+P | ⇧⌘P |
+| Find | Ctrl+Shift+F | ⌘F |
+| Agent usage | Ctrl+Shift+U | ⌘U |
+| Show or hide the sidebar | Ctrl+Shift+B | ⌘B |
+| Clear | Ctrl+Shift+K | ⌘K |
+| Copy, paste | Ctrl+C with a selection, Ctrl+V | ⌘C, ⌘V |
+
+## Your data
+
+The session stores folders, names and splits, never output or commands. The usage view counts tokens from the logs Claude Code and Codex already keep on your computer. Vein sends nothing anywhere.
+
+| System | Data folder |
+|---|---|
+| Windows | `%LOCALAPPDATA%\Vein` |
+| macOS | `~/Library/Application Support/Vein` |
+| Linux | `~/.local/share/vein` |
+
+## Build from source
+
+You need Blood 0.0.25. On Windows:
 
     blood build vein.main -o build/vein.exe
-    Instalar.cmd
+    Install.cmd
 
-`Instalar.cmd` también anda con doble clic. Vein queda en el menú Inicio, como `vein` en Win+R y como "Abrir en Vein" en el clic derecho de las carpetas. `Instalar.cmd -SinExplorador` no toca el clic derecho e `Instalar.cmd -Desinstalar` saca todo.
+On macOS and Linux, `scripts/install.sh` compiles and installs. Linux also needs Clang 19, wgpu-native and the desktop libraries listed in [the workflow](.github/workflows/build.yml).
 
-macOS y Linux: `scripts/install.sh`. El código compila para los dos, pero todavía no se probó en una máquina real.
-
-## Atajos
-
-| Acción | Windows y Linux | macOS |
-|---|---|---|
-| Nueva vena | Ctrl+Shift+T | ⌘T |
-| Nueva vena en una carpeta | Ctrl+Shift+O | ⌘O |
-| Reabrir una vena cerrada | Ctrl+Shift+H | ⇧⌘H |
-| Cerrar panel | Ctrl+Shift+W | ⌘W |
-| Vena siguiente, anterior | Ctrl+Tab, Ctrl+Shift+Tab | ⌃⇥, ⌃⇧⇥ |
-| Ir a la vena 1 a 9 | Ctrl+1 a Ctrl+9 | ⌘1 a ⌘9 |
-| Dividir a la derecha, abajo | Alt+Shift++, Alt+Shift+- | ⌘D, ⇧⌘D |
-| Cambiar de panel | Alt+flechas | ⌥⌘+flechas |
-| Paleta de comandos | Ctrl+Shift+P | ⇧⌘P |
-| Buscar | Ctrl+Shift+F | ⌘F |
-| Uso de agentes | Ctrl+Shift+U | ⌘U |
-| Mostrar u ocultar las venas | Ctrl+Shift+B | ⌘B |
-| Limpiar | Ctrl+Shift+K | ⌘K |
-| Copiar, pegar | Ctrl+C con selección, Ctrl+V | ⌘C, ⌘V |
-
-## Datos
-
-La sesión guarda carpetas, nombres y divisiones, nunca la salida ni los comandos. Vive en `%LOCALAPPDATA%\Vein`, `~/Library/Application Support/Vein` o `~/.local/share/vein`. Vein no tiene telemetría.
-
-## Letras y logos
-
-La terminal usa [Maple Mono](https://github.com/subframe7536/maple-font), redondeada y con ligaduras. La interfaz usa Vein Sans, una versión de [Google Sans Flex](https://github.com/googlefonts/googlesans-flex) con las puntas redondeadas que arma `scripts/fonts.py`. Las dos son OFL 1.1 y vienen en `assets/fonts` con sus licencias.
-
-Los logos de Claude, OpenAI, Gemini y opencode son los originales, tomados de [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT). Cada marca es de su dueño.
-
-## Desarrollo
+Before sending a change:
 
     blood check
     blood lint
     blood test
-    blood build vein.main --dev -o build/vein-dev.exe
+
+## Fonts and logos
+
+The terminal uses [Maple Mono](https://github.com/subframe7536/maple-font). The interface uses Vein Sans, a version of [Google Sans Flex](https://github.com/googlefonts/googlesans-flex) with rounded ends made by `scripts/fonts.py`. Both are under OFL 1.1 and come in `assets/fonts` with their licenses.
+
+The Claude, OpenAI, Gemini and opencode logos come from [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT). Each brand belongs to its owner.
+
+## License
+
+[MIT](LICENSE)
