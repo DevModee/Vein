@@ -1,4 +1,4 @@
-/// Lo único que Vein le pide a Windows por su cuenta: barra de título negra y borde apagado.
+/// Lo que Vein le pide a Windows por su cuenta: barra de título negra y que Ctrl+C funcione.
 namespace vein
 
 pub extern service Win32 {
@@ -10,4 +10,6 @@ pub extern service Win32 {
     priv fn current_process() -> u32 = "GetCurrentProcessId";
     @target(os: "windows")
     priv fn set_attribute(hwnd: u64, attr: u32, mut value: u32, size: u32) -> i32 = "DwmSetWindowAttribute";
+    @target(os: "windows")
+    priv fn set_ctrl_handler(handler: u64, add: i32) -> i32 = "SetConsoleCtrlHandler";
 }
