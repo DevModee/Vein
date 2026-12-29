@@ -34,6 +34,7 @@ jobs:
           "$env:ProgramFiles\LLVM\bin" >> $env:GITHUB_PATH
       - name: Check
         run: |
+          blood pkg fetch; if ($LASTEXITCODE) { exit 1 }
           blood check; if ($LASTEXITCODE) { exit 1 }
           blood lint; if ($LASTEXITCODE) { exit 1 }
           blood test; if ($LASTEXITCODE) { exit 1 }
@@ -82,7 +83,7 @@ jobs:
           sh "$RUNNER_TEMP/install-blood.sh" --version "$BLOOD_VERSION"
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - name: Check
-        run: blood check && blood lint && blood test
+        run: blood pkg fetch && blood check && blood lint && blood test
       - name: Build
         run: mkdir -p build && blood build vein.main -o build/vein
       - name: Package
@@ -136,7 +137,7 @@ jobs:
           echo "/usr/lib/llvm-19/bin" >> "$GITHUB_PATH"
           echo "BLOOD_CC=/usr/lib/llvm-19/bin/clang" >> "$GITHUB_ENV"
       - name: Check
-        run: blood check && blood lint && blood test
+        run: blood pkg fetch && blood check && blood lint && blood test
       - name: Build
         run: mkdir -p build && blood build vein.main -o build/vein
       - name: Package

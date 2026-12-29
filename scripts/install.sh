@@ -32,6 +32,7 @@ else
     root=$(cd "$here/.." && pwd); bin=$root/build/vein; fonts=$root/assets/fonts; png=$root/brand/vein-icon-256.png
     cd "$root"
     mkdir -p build
+    blood pkg fetch
     blood build vein.main -o build/vein
 fi
 mkdir -p "$home/bin"

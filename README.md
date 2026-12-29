@@ -72,6 +72,7 @@ The session stores folders, names and splits, never output or commands. The usag
 
 You need Blood 0.0.25. On Windows:
 
+    blood pkg fetch
     blood build vein.main -o build/vein.exe
     Install.cmd
 
