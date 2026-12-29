@@ -11,6 +11,10 @@ data="${XDG_DATA_HOME:-$HOME/.local/share}"
 entry="$data/applications/vein.desktop"
 icon="$data/icons/hicolor/256x256/apps/vein.png"
 app="$HOME/Applications/Vein.app"
+case "$os" in
+    Darwin) fonts="$HOME/Library/Application Support/Vein/fonts" ;;
+    *) fonts="$data/vein/fonts" ;;
+esac
 
 if [ "${1:-}" = "--desinstalar" ]; then
     case "$os" in
@@ -19,12 +23,15 @@ if [ "${1:-}" = "--desinstalar" ]; then
         *) rm -f "$entry" "$icon" ;;
     esac
     rm -f "$bin"
+    rm -rf "$fonts"
     echo "Vein desinstalado."
     exit 0
 fi
 
 mkdir -p build "$HOME/.local/bin"
 blood build vein.main -o build/vein
+mkdir -p "$fonts"
+cp assets/fonts/* "$fonts/"
 
 case "$os" in
 Darwin)
