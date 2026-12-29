@@ -7,6 +7,10 @@ logos/
 .env*
 *.db
 
+# bocetos del logo
+brand/[1-4]-*.svg
+brand/cursor/
+
 # salidas
 build/
 out/
