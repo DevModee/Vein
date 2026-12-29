@@ -21,6 +21,8 @@ Download the file for your system from [Releases](https://github.com/DevModee/Ve
 
 It installs in `~/.local` and `install.sh --uninstall` removes it.
 
+GNOME on Wayland does not give Vein a title bar, so the window has no close button there. Start it with `env -u WAYLAND_DISPLAY vein` to get one through X11, or close it with "Quit Vein" in the command palette.
+
 Vein is developed and tried by hand on Windows 11. The macOS and Linux builds are only compiled, tested and opened by [GitHub Actions](.github/workflows/build.yml), so please open an issue if something breaks there.
 
 ## Settings
