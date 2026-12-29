@@ -32,6 +32,9 @@ pub struct Rig {
     pub last_io: u64,
     pub ime: Option<ui.Rect>,
     pub title: str,
+    /// Ventana de Windows, y las partes de su barra que ya se le avisaron.
+    pub hwnd: u64,
+    pub bar: Vec<f32>,
     pub quit: bool,
 }
 
@@ -62,32 +65,13 @@ pub fn measure(sh: ui.Window, faces: Faces, size: f32) -> ui.terminal.CellMetric
     let scale = std.f32.max(0.5, backing * sh.ui_scale())
     let sample = sh.measure_text("MMMMMMMMMM", size, faces.mono, "")
     let cell_w = if std.f32.is_finite(sample) && sample > 10.0 { sample / 10.0 } else { d.cell_w }
-    let out = ui.terminal.CellMetrics { cell_w, scale_factor: scale, pad_x: 12.0, pad_y: 8.0, ..d }
+    let out = ui.terminal.CellMetrics { cell_w, scale_factor: scale, pad_x: 14.0, pad_y: 10.0, ..d }
     if sh.font_metrics(size, faces.mono) is .Some(fm) && fm.valid() {
-        out.cell_h = std.f32.ceil(fm.line_h() * 1.08 * scale) / scale
+        out.cell_h = std.f32.ceil(fm.line_h() * 1.07 * scale) / scale
         out.ascent = fm.ascent
         out.descent = fm.descent
     }
     out
-}
-
-/// Fuente de la terminal: Cascadia Mono, y si falta la mono del sistema.
-pub fn bind_faces(mut sh: ui.Window) -> Faces needs { ui.WindowHost } {
-    let f = Faces {}
-    let families: [str; 5] = ["Cascadia Mono", "Consolas", "SF Mono", "Menlo", "DejaVu Sans Mono"]
-    for name in families {
-        if sh.font(ui.FACE_MONO, name, 0) {
-            if sh.font(ui.FACE_USER, name, 3) { f.bold = ui.FACE_USER }
-            break
-        }
-    }
-    for name in ["Cascadia-Mono-Italic", "CascadiaMono-Italic", "Consolas-Italic", "SFMono-RegularItalic", "Menlo-Italic", "DejaVuSansMono-Oblique"] {
-        if sh.font(ui.FACE_USER + 1, name, 0) { f.italic = ui.FACE_USER + 1; break }
-    }
-    for name in ["Cascadia-Mono-Bold-Italic", "CascadiaMono-BoldItalic", "Consolas-BoldItalic", "SFMono-BoldItalic", "Menlo-BoldItalic", "DejaVuSansMono-BoldOblique"] {
-        if sh.font(ui.FACE_USER + 2, name, 0) { f.bold_italic = ui.FACE_USER + 2; break }
-    }
-    f
 }
 
 priv fn usable_dir(path: str) -> bool needs { std.sys.Fs } {
@@ -101,6 +85,8 @@ pub fn spawn_pane(mut a: App, mut r: Rig, id: u64, shell: Shell, cwd: str, area:
     let state = ui.terminal.PaneState.with_scrollback(size.rows, size.cols, .Dark, 20_000, ui.terminal.HostPlatform.current())
     state.set_metrics(a.metrics, a.font)
     state.set_custom_theme(terminal_theme(), .Dark)
+    // El fondo lo pinta la ventana, que redondea las esquinas.
+    state.bg_alpha = 0.0
     state.mono_face = a.faces.mono
     state.bold_face = a.faces.bold
     state.italic_face = a.faces.italic
@@ -124,8 +110,9 @@ pub fn spawn_pane(mut a: App, mut r: Rig, id: u64, shell: Shell, cwd: str, area:
             state.feed(std.bytes.of_str("\x1b[31mNo se pudo abrir ${shell.label()}.\x1b[0m\r\nCtrl+Shift+W cierra este panel.\r\n").view_of(), a.now, mut none)
         }
     }
+    let project = project_of(if remote { cwd } else { dir })
     a.panes.push(Pane {
-        id, shell, state: move state, act, scan: MarkScan.new(),
+        id, shell, state: move state, act, scan: MarkScan.new(), project: move project, launch: "",
         cwd: if remote { cwd.clone() } else { move dir }, title: "", command: "",
     })
     a.dirty = true
@@ -193,7 +180,11 @@ pub fn apply(mut a: App, mut r: Rig, pane: u64, move acts: Vec<ui.terminal.PaneA
                 }
             }
             .CwdChanged(c) => {
-                if a.pane_ix(pane) is .Some(i) { a.panes[i].cwd = move c; a.dirty = true }
+                if a.pane_ix(pane) is .Some(i) {
+                    if a.panes[i].cwd != c { a.panes[i].project = project_of(c) }
+                    a.panes[i].cwd = move c
+                    a.dirty = true
+                }
             }
             .OscExt(ev) => osc(mut a, r, pane, ev),
             .TmuxControl(_) => {}
@@ -309,6 +300,12 @@ pub fn pump(mut a: App, mut r: Rig) needs { Sys } {
                 a.panes[p].title = ""
             }
             if was != a.panes[p].act.running { a.dirty = true }
+            if !a.panes[p].launch.is_empty() && marks.contains(.Prompt) {
+                let line: str = "${a.panes[p].launch}\r"
+                if a.panes[p].shell.enter_starts() { a.panes[p].command = a.panes[p].launch.clone(); a.panes[p].act.begin(a.now) }
+                a.panes[p].launch = ""
+                send(mut r, id, std.bytes.of_str(line).view_of())
+            }
             if seen(a, id) && !a.panes[p].act.running { a.panes[p].act.unseen = false }
             apply(mut a, mut r, id, move acts)
         }
@@ -356,6 +353,7 @@ pub fn close_pane(mut a: App, mut r: Rig, id: u64) needs { Sys } {
 
 pub fn close_vein(mut a: App, mut r: Rig, id: u64) needs { Sys } {
     let .Some(v) = a.vein_ix(id) else { return }
+    a.remember(v)
     for pane in a.veins[v].tree.leaves() { drop_pane(mut a, mut r, pane) }
     let _ = try a.veins.remove(v)
     if a.veins.len() == 0 { r.quit = true; return }
@@ -369,6 +367,59 @@ pub fn new_vein(mut a: App, mut r: Rig, shell: Shell, cwd: str) needs { Sys } {
     spawn_pane(mut a, mut r, pane, shell, cwd, a.body())
     a.veins.push(Vein { id, name: "", tree: Tree.single(pane), focus: pane })
     go_vein(mut a, mut r, a.veins.len() - 1)
+}
+
+/// Vuelve a abrir una vena guardada con sus divisiones, en shells nuevas.
+pub fn open_saved(mut a: App, mut r: Rig, v: SavedVein, panes: [SavedPane]) -> bool needs { Sys } {
+    let .Some(tree) = load_tree(v, panes) else { return false }
+    // Los números de panel del archivo se cambian por nuevos.
+    let focus: u64 = 0
+    for i in 0..tree.nodes.len() {
+        let .Leaf(old) = tree.nodes[i] else { continue }
+        for p in panes {
+            if p.id != old { continue }
+            let want = shell_from_tag(p.shell) ?? a.shells[0].shell
+            let have = false
+            for x in a.shells { if x.shell == want { have = true } }
+            let id = r.fresh_id()
+            spawn_pane(mut a, mut r, id, if have { want } else { a.shells[0].shell }, p.cwd, a.body())
+            if old == v.focus { focus = id }
+            tree.nodes[i] = .Leaf(id)
+            break
+        }
+    }
+    a.veins.push(Vein { id: r.fresh_id(), name: v.name.clone(), tree: move tree, focus })
+    true
+}
+
+/// Carpetas que completan lo escrito en el selector. La primera es la escrita, si existe.
+pub fn list_dirs(mut a: App) needs { std.sys.Fs } {
+    if !(a.overlay is .Folder) || a.dirs_for == a.query { return }
+    let flavor = std.path.host_flavor()
+    let typed: str = a.query.clone()
+    a.dirs_for = typed.clone()
+    a.dirs = []
+    if typed.starts_with("~") { typed = "${a.home}${typed[1..typed.len()]}" }
+    let last = base_len(typed)
+    if usable_dir(typed) { a.dirs.push(typed.clone()) }
+    let dir: str = typed[0..typed.len() - last].clone()
+    let stem = fold(typed[typed.len() - last..typed.len()])
+    let found = (try std.sys.Fs.list(if dir.is_empty() { a.home } else { dir })).ok() ?? Vec.new<std.sys.DirEntry>()
+    let names: Vec<str> = []
+    for e in found {
+        if e.kind is .Dir && !e.hidden && !e.name.starts_with(".") && fold(e.name).starts_with(stem) && e.name != typed[typed.len() - last..typed.len()] { names.push(e.name.clone()) }
+    }
+    names.sort()
+    for n in names { if a.dirs.len() < 60 { a.dirs.push(std.path.join_in(flavor, if dir.is_empty() { a.home } else { dir }, n)) } }
+    a.refresh_hits()
+    a.dirty = true
+}
+
+/// Largo del último tramo de una ruta a medio escribir; cero si termina en separador.
+priv fn base_len(path: str) -> u64 {
+    let n: u64 = 0
+    while n < path.len() && path.byte(path.len() - n - 1) != '\\' && path.byte(path.len() - n - 1) != '/' { n += 1 }
+    n
 }
 
 pub fn go_vein(mut a: App, mut r: Rig, at: u64) needs { Sys } {

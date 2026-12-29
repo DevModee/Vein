@@ -1,7 +1,7 @@
 /// Teclado y mouse: decide si un evento es de Vein o del programa del panel.
 namespace vein
 
-priv const DIVIDER_GRAB: f32 = 4.0
+priv const DIVIDER_GRAB: f32 = 2.0
 
 priv fn inside(r: ui.Rect, x: f32, y: f32) -> bool { x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h }
 
@@ -303,7 +303,16 @@ priv fn on_field(mut a: App, mut r: Rig, ev: ui.engine.HostEvent, ime: str) need
     }
     let step: i64 = if key == ui.engine.HOST_KEY_DOWN || key == ui.engine.HOST_KEY_TAB && !m.shift { 1 } else if key == ui.engine.HOST_KEY_UP || key == ui.engine.HOST_KEY_TAB { -1 } else { 0 }
     if step == 0 { return }
-    if a.overlay is .Palette && a.hits.len() > 0 {
+    if a.overlay is .Folder && key == ui.engine.HOST_KEY_TAB && a.picked < a.dirs.len() {
+        // Tab entra en la carpeta elegida.
+        let sep = if std.os.windows() { "\\" } else { "/" }
+        let to: str = a.dirs[a.picked].clone()
+        a.query = if to.ends_with(sep) { to } else { "$to$sep" }
+        a.picked = 0
+        a.dirty = true
+        return
+    }
+    if a.overlay is .Palette | .Closed | .Folder && a.hits.len() > 0 {
         let n = a.hits.len()
         a.picked = if step > 0 { (a.picked + 1) % n } else { (a.picked + n - 1) % n }
         a.dirty = true
@@ -345,9 +354,11 @@ priv fn accept(mut a: App, mut r: Rig) needs { Sys } {
     let typed: str = a.query.trim().clone()
     a.query = ""
     match move was {
-        .Palette => {
+        .Palette | .Closed | .Folder => {
             if a.picked < a.hits.len() {
                 match a.hits[a.picked] {
+                    .Closed(c) => reopen(mut a, mut r, c),
+                    .Dir(d) => new_vein(mut a, mut r, a.shells[0].shell, a.dirs[d].clone()),
                     .Command(c) => run(mut a, mut r, a.commands[c].action),
                     .Vein(n) => go_vein(mut a, mut r, n),
                 }
@@ -391,12 +402,25 @@ pub fn on_pending(mut a: App, mut r: Rig) needs { Sys } {
             .Select(i) => go_vein(mut a, mut r, i),
             .Close(id) => ask_close(mut a, mut r, id),
             .Pick(i) => { a.picked = i; accept(mut a, mut r) }
+            .Show(f) => { a.filter = f; a.dirty = true }
+            .Launch(k) => launch(mut a, mut r, k),
             .Range(n) => { a.range = n; a.dirty = true }
             .FindStep(n) => find_step(mut a, n),
             .Accept => accept(mut a, mut r),
             .Dismiss => dismiss(mut a, mut r),
         }
     }
+}
+
+/// Abre una vena con un agente. El comando se escribe cuando la shell está lista.
+priv fn launch(mut a: App, mut r: Rig, k: Kind) needs { Sys } {
+    run(mut a, mut r, .NewVein)
+    if a.focus_ix() is .Some(i) { a.panes[i].launch = k.program() }
+}
+
+priv fn reopen(mut a: App, mut r: Rig, at: u64) needs { Sys } {
+    let .Some(c) = (try a.closed.remove(at)).ok() else { return }
+    if open_saved(mut a, mut r, c.vein, c.panes.view_of()) { go_vein(mut a, mut r, a.veins.len() - 1) } else { toast(mut a, "No se pudo reabrir") }
 }
 
 priv fn split(mut a: App, mut r: Rig, dir: Dir) needs { Sys } {
@@ -483,11 +507,18 @@ pub fn run(mut a: App, mut r: Rig, act: Action) needs { Sys } {
         .Copy => copy(mut a, mut r),
         .Paste => paste(mut a, mut r),
         .Sidebar => { a.sidebar = !a.sidebar; relayout(mut a, mut r) }
-        .Palette | .Usage => {
+        .Palette | .Usage | .Closed | .OpenIn => {
             close_find(mut a)
             a.query = ""
             a.picked = 0
-            a.overlay = if act is .Usage { .Usage } else { .Palette }
+            a.dirs = []
+            a.dirs_for = ""
+            if act is .OpenIn {
+                let from: str = if focus is .Some(i) && !(a.panes[i].shell is .Wsl) { a.panes[i].cwd.clone() } else { a.home.clone() }
+                let sep = if std.os.windows() { "\\" } else { "/" }
+                a.query = if from.ends_with(sep) { from } else { "$from$sep" }
+            }
+            a.overlay = match act { .Usage => .Usage, .Closed => .Closed, .OpenIn => .Folder, _ => .Palette }
             a.refresh_hits()
             relayout(mut a, mut r)
         }

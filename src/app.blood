@@ -1,12 +1,17 @@
 /// Estado de la ventana: venas, paneles, superposiciones y la geometría del marco.
 namespace vein
 
-pub const SIDEBAR_W: f32 = 260.0
-pub const TABS_H: f32 = 36.0
-pub const STATUS_H: f32 = 26.0
+pub const SIDEBAR_W: f32 = 252.0
+pub const TOP_H: f32 = 38.0
+priv const TAB_MAX: f32 = 200.0
+priv const TAB_MIN: f32 = 92.0
+pub const BUTTON_W: f32 = 28.0
+pub const BUTTON_H: f32 = 26.0
+/// Centra los botones de arriba con los de Windows.
+pub const BUTTON_Y: f32 = 5.0
 pub const FONT_MIN: f32 = 8.0
 pub const FONT_MAX: f32 = 32.0
-pub const FONT_DEFAULT: f32 = 13.0
+pub const FONT_DEFAULT: f32 = 14.0
 
 pub struct Pane {
     pub id: u64,
@@ -15,6 +20,10 @@ pub struct Pane {
     pub act: Activity,
     pub scan: MarkScan,
     pub cwd: str,
+    /// Proyecto de `cwd`, para agrupar.
+    pub project: str,
+    /// Comando para escribir cuando aparezca el primer prompt.
+    pub launch: str,
     /// Título que puso el programa que corre, ya limpio.
     pub title: str,
     /// Lo que escribió el usuario para lanzar el comando actual.
@@ -32,6 +41,10 @@ pub struct Vein {
 pub enum Overlay {
     None,
     Palette,
+    /// Venas cerradas que se pueden reabrir.
+    Closed,
+    /// Elegir una carpeta para una vena nueva.
+    Folder,
     Usage,
     Rename(u64),
     /// Pegar varias líneas en una shell que las ejecutaría de una.
@@ -48,10 +61,24 @@ pub enum Msg {
     Close(u64),
     Pick(u64),
     Range(u64),
+    Show(Filter),
+    Launch(Kind),
     FindStep(i64),
     Accept,
     Dismiss,
 }
+
+/// Qué venas muestra la barra lateral.
+@derive(Copy, Eq, Show)
+pub enum Filter { All, Waiting, Working }
+
+pub const ALL_FILTERS: [Filter; 3] = [.All, .Waiting, .Working]
+
+pub fn Filter.label(f: Filter) -> str { match f { .All => "Todas", .Waiting => "Esperan", .Working => "Trabajan" } }
+
+/// Marca en la esquina del símbolo de una vena.
+@derive(Copy, Eq, Show)
+pub enum Badge { None, Working, Waiting, Good, Bad }
 
 pub struct App {
     pub veins: Vec<Vein>,
@@ -65,6 +92,15 @@ pub struct App {
     pub win_h: f32,
     pub focused: bool,
     pub sidebar: bool,
+    pub filter: Filter,
+    pub agents: Vec<Kind>,
+    /// Logos ya dibujados, en el orden de `LOGOS`, y su lado en píxeles.
+    pub logos: Vec<ui.ImageId>,
+    pub logo_px: u64,
+    pub closed: Vec<Closed>,
+    /// Carpetas que ofrece el selector, y el texto para el que se buscaron.
+    pub dirs: Vec<str>,
+    pub dirs_for: str,
     pub overlay: Overlay,
     /// Texto de la paleta o del campo de renombrar.
     pub query: str,
@@ -85,17 +121,9 @@ pub struct App {
     pub dirty: bool,
 }
 
-@derive(Copy)
-pub struct Faces {
-    pub mono: u8 = ui.FACE_MONO,
-    pub bold: u8 = ui.FACE_MONO,
-    pub italic: u8 = ui.FACE_MONO,
-    pub bold_italic: u8 = ui.FACE_MONO,
-}
-
-/// Una fila de la paleta: un comando del catálogo o una vena abierta.
+/// Una fila de la paleta: un comando, una vena abierta, una cerrada o una carpeta.
 @derive(Copy, Eq)
-pub enum Hit { Command(u64), Vein(u64) }
+pub enum Hit { Command(u64), Vein(u64), Closed(u64), Dir(u64) }
 
 pub fn App.pane_ix(a: App, id: u64) -> Option<u64> {
     for i in 0..a.panes.len() { if a.panes[i].id == id { return .Some(i) } }
@@ -116,11 +144,46 @@ pub fn App.focus_ix(a: App) -> Option<u64> {
 /// Espacio de los paneles dentro de la ventana.
 pub fn App.body(a: App) -> ui.Rect {
     let x: f32 = if a.sidebar_shown() { SIDEBAR_W } else { 0.0 }
-    ui.Rect.new(x, TABS_H, std.f32.max(1.0, a.win_w - x), std.f32.max(1.0, a.win_h - TABS_H - STATUS_H))
+    ui.Rect.new(x, TOP_H, std.f32.max(1.0, a.win_w - x), std.f32.max(1.0, a.win_h - TOP_H))
+}
+
+/// Lugar de cada cosa en la barra de arriba.
+@derive(Copy)
+pub struct TopBar {
+    pub toggle_x: f32,
+    pub x: f32,
+    pub tab_w: f32,
+    /// Pestañas a la vista: desde `first`, `count`.
+    pub first: u64,
+    pub count: u64,
+    pub add_x: f32,
+    pub usage_x: f32,
+    pub menu_x: f32,
+}
+
+pub fn App.top_bar(a: App, os: std.os.Os) -> TopBar {
+    // Lo que ocupan los botones de la ventana a cada lado.
+    let (left, right): (f32, f32) = match os { .Windows => (8.0, 142.0), .MacOs => (80.0, 8.0), _ => (8.0, 8.0) }
+    let menu_x = std.f32.max(left + BUTTON_W * 2.0, a.win_w - right - BUTTON_W)
+    let usage_x = menu_x - BUTTON_W - 2.0
+    let x = if a.sidebar_shown() { SIDEBAR_W } else { left + BUTTON_W + 6.0 }
+    let room = std.f32.max(TAB_MIN, usage_x - x - BUTTON_W - 14.0)
+    let n = std.num.max<u64>(1, a.veins.len())
+    let tab_w = std.f32.floor(std.f32.min(TAB_MAX, std.f32.max(TAB_MIN, room / n.to_f32())))
+    let count = std.num.min(n, std.num.max<u64>(1, std.f32.floor(room / tab_w + 0.01).to_u64()))
+    let first: u64 = if a.active >= count { a.active + 1 - count } else { 0 }
+    TopBar { toggle_x: left, x, tab_w, first, count, add_x: x + count.to_f32() * tab_w + 6.0, usage_x, menu_x }
+}
+
+/// Partes de la barra que reciben clics; el resto mueve la ventana.
+pub fn TopBar.buttons(t: TopBar) -> Vec<ui.Rect> {
+    let out: Vec<ui.Rect> = [ui.Rect.new(t.x, 0.0, t.count.to_f32() * t.tab_w, TOP_H)]
+    for x in [t.toggle_x, t.add_x, t.usage_x, t.menu_x] { out.push(ui.Rect.new(x, BUTTON_Y, BUTTON_W, BUTTON_H)) }
+    out
 }
 
 /// En una ventana angosta la barra se esconde sola para no comerse la terminal.
-pub fn App.sidebar_shown(a: App) -> bool { a.sidebar && a.win_w >= SIDEBAR_W + 320.0 }
+pub fn App.sidebar_shown(a: App) -> bool { a.sidebar && a.win_w >= SIDEBAR_W + 380.0 }
 
 pub fn App.placed(a: App) -> Placed {
     if a.active >= a.veins.len() { return Placed { panes: [], dividers: [] } }
@@ -168,43 +231,92 @@ pub fn App.vein_title(a: App, v: Vein) -> str {
     if !v.name.is_empty() { return v.name.clone() }
     let .Some(i) = a.lead_pane(v) else { return "Vena" }
     if !a.panes[i].title.is_empty() { return a.panes[i].title.clone() }
+    let k = kind_of(a.panes[i].command)
+    if !(k is .Shell) { return k.label() }
     if !a.panes[i].cwd.is_empty() { return base_name(a.panes[i].cwd) }
     a.panes[i].shell.label()
 }
 
-/// Segunda línea en la barra: qué corre o dónde está.
-pub fn App.vein_detail(a: App, v: Vein) -> str {
-    let .Some(i) = a.lead_pane(v) else { return "" }
-    if a.panes[i].act.ended { return "Terminó" }
-    if !(a.panes[i].act.pulse(a.now) is .Idle) && !a.panes[i].command.is_empty() {
-        return a.panes[i].command.clone()
+/// Segunda línea de la vena: cómo está, qué corre o dónde, y su color.
+pub fn App.vein_state(a: App, v: Vein) -> (str, u32) {
+    let .Some(i) = a.lead_pane(v) else { return ("", C_FAINT) }
+    let p = a.panes[i]
+    match p.act.pulse(a.now) {
+        .Ended => ("Terminó", C_FAINT),
+        .Waiting => ("Espera respuesta", C_RED_TEXT),
+        .Working => (if p.command.is_empty() || !(kind_of(p.command) is .Shell) { "Trabajando" } else { p.command.clone() }, C_FAINT),
+        .Idle => match a.vein_badge(v) {
+            .Good => ("Listo", C_GREEN),
+            .Bad => ("Falló", C_RED_TEXT),
+            _ => (short_path(p.cwd, a.home, 32), C_FAINT),
+        },
     }
-    short_path(a.panes[i].cwd, a.home, 34)
 }
 
-/// Resultado corto a la derecha: cuánto lleva, o cómo terminó lo último que no se vio.
-pub fn App.vein_note(a: App, v: Vein) -> (str, bool) {
-    let .Some(i) = a.lead_pane(v) else { return ("", false) }
+pub fn App.vein_badge(a: App, v: Vein) -> Badge {
+    let .Some(i) = a.lead_pane(v) else { return .None }
     let act = a.panes[i].act
     match act.pulse(a.now) {
-        .Working => (took(elapsed(act.since_ns, a.now)), false),
-        .Waiting => ("espera", true),
-        .Ended => ("", false),
-        .Idle => {
-            if !act.unseen { return ("", false) }
-            if act.code is .Some(c) && c != 0 { return ("falló", true) }
-            ("listo", false)
-        }
+        .Working => .Working,
+        .Waiting => .Waiting,
+        .Ended => .None,
+        .Idle => if !act.unseen { .None } else if act.code is .Some(c) && c != 0 { .Bad } else { .Good },
     }
 }
 
-pub fn pulse_word(p: Pulse) -> str {
-    match p { .Idle => "Quieta", .Working => "Trabajando", .Waiting => "Esperando respuesta", .Ended => "Terminada" }
+/// Cuánto lleva, o cuánto tardó lo último que no se vio.
+pub fn App.vein_time(a: App, v: Vein) -> str {
+    let .Some(i) = a.lead_pane(v) else { return "" }
+    let act = a.panes[i].act
+    match act.pulse(a.now) {
+        .Working | .Waiting => brief(elapsed(act.since_ns, a.now)),
+        .Idle => if act.unseen { brief(act.took_ns) } else { "" },
+        .Ended => "",
+    }
+}
+
+/// Logo del agente que corre en la vena. Las shells no llevan.
+pub fn App.vein_logo(a: App, v: Vein) -> Option<Logo> {
+    let .Some(i) = a.lead_pane(v) else { return .None }
+    let act = a.panes[i].act
+    if !act.unseen && act.pulse(a.now) is .Idle { return .None }
+    kind_of(a.panes[i].command).logo()
+}
+
+priv fn passes(f: Filter, p: Pulse) -> bool { match f { .All => true, .Waiting => p is .Waiting, .Working => p is .Working } }
+
+pub fn App.count_in(a: App, f: Filter) -> u64 {
+    let n: u64 = 0
+    for v in a.veins { if passes(f, a.vein_pulse(v)) { n += 1 } }
+    n
+}
+
+/// Venas que pasan el filtro, juntas por proyecto y en el orden de las pestañas.
+pub fn App.groups(a: App) -> Vec<(str, Vec<u64>)> {
+    let out: Vec<(str, Vec<u64>)> = []
+    for i in 0..a.veins.len() {
+        if !passes(a.filter, a.vein_pulse(a.veins[i])) { continue }
+        let name: str = if a.lead_pane(a.veins[i]) is .Some(p) { a.panes[p].project.clone() } else { "" }
+        let hit = false
+        for g in 0..out.len() { if out[g].0 == name { out[g].1.push(i); hit = true; break } }
+        if !hit { out.push((move name, [i])) }
+    }
+    out
 }
 
 /// Filas de la paleta para el texto actual: primero comandos, después venas abiertas.
 pub fn App.refresh_hits(mut a: App) {
     let out: Vec<Hit> = []
+    if a.overlay is .Closed | .Folder {
+        if a.overlay is .Folder {
+            for i in 0..a.dirs.len() { out.push(.Dir(i)) }
+        } else {
+            for i in 0..a.closed.len() { if matches(a.closed[i].title, a.query) { out.push(.Closed(i)) } }
+        }
+        a.hits = move out
+        if a.picked >= a.hits.len() { a.picked = 0 }
+        return
+    }
     for i in 0..a.commands.len() {
         if matches(a.commands[i].title, a.query) { out.push(.Command(i)) }
     }
