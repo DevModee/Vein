@@ -23,15 +23,17 @@ pub fn Logo.svg(l: Logo) -> str {
     }
 }
 
-/// Dibuja los logos al tamaño exacto de la pantalla. Solo trabaja al abrir y cuando cambia la escala.
-pub fn sync_logos(mut sh: ui.Window, mut ids: Vec<ui.ImageId>, mut done: u64, scale: f32) needs { ui.WindowHost } {
+/// Dibuja los logos al tamaño exacto de la pantalla. Solo trabaja al abrir y cuando cambian la escala o el tema.
+pub fn sync_logos(mut sh: ui.Window, mut ids: Vec<ui.ImageId>, mut done: u64, scale: f32, text_ink: u32) needs { ui.WindowHost } {
     let px = std.f32.round(LOGO_PT * scale).to_u64()
-    if px == done { return }
-    done = px
+    // Los logos de una tinta usan el color del texto.
+    let key = px * 0x1000000 + text_ink.to_u64()
+    if key == done { return }
+    done = key
     for l in ids { if !l.is_none() { sh.release_image(l) } }
     ids = []
     for l in LOGOS {
-        let text = std.bytes.of_str(l.svg())
+        let text = std.bytes.of_str(std.text.replace(l.svg(), "#EDE6E0", hex(text_ink)))
         ids.push(match (try svg.render(text.view_of(), px, px)).ok() {
             .Some(s) => sh.upload_image(s.pixels.view_of(), s.width, s.height),
             .None => ui.ImageId.none(),
