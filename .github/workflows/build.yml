@@ -19,7 +19,8 @@ env:
 
 jobs:
   windows:
-    runs-on: windows-2025
+    # The newer MSVC of windows-2025 breaks ui.desktop: https://github.com/anomalyco/blood/issues/214
+    runs-on: windows-2022
     timeout-minutes: 45
     defaults:
       run:
