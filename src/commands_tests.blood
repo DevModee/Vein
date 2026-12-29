@@ -30,3 +30,13 @@ test "no hay comandos repetidos" {
     }
     assert list.len() == 25
 }
+
+test "en macOS los atajos van con Cmd y Ctrl queda libre" {
+    assert mac_action_for('t', false, false, false, true) == .Some(.NewVein)
+    assert mac_action_for('c', false, false, false, true) == .Some(.Copy)
+    assert mac_action_for('c', false, false, true, false) is .None
+    assert mac_action_for(ui.engine.HOST_KEY_LEFT, false, true, false, true) == .Some(.Focus(.Left))
+    let list = catalog([.Zsh])
+    use_mac_keys(mut list)
+    for c in list { assert !c.keys.contains("Ctrl") }
+}
