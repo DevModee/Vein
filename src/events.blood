@@ -257,7 +257,11 @@ priv fn type_text(mut a: App, text: str) {
 }
 
 pub fn set_find(mut a: App, q: str) {
-    if a.focus_ix() is .Some(i) { a.panes[i].state.set_find_query(q) }
+    if a.focus_ix() is .Some(i) {
+        a.panes[i].state.set_find_query(q)
+        // Empieza por lo más nuevo, que es lo que se tiene a la vista.
+        if a.panes[i].state.overlay is .Find(b) && b.active == 0 && b.matches.len() > 1 { a.panes[i].state.find_next(-1) }
+    }
     a.find = .Some(q.clone())
     a.dirty = true
 }
@@ -283,7 +287,7 @@ priv fn on_field(mut a: App, mut r: Rig, ev: ui.engine.HostEvent, ime: str) need
     if key == ui.engine.HOST_KEY_ESCAPE { dismiss(mut a, mut r); return }
     if key == ui.engine.HOST_KEY_SPACE { type_text(mut a, " "); return }
     if key == ui.engine.HOST_KEY_ENTER {
-        if a.overlay.shown() { accept(mut a, mut r) } else { find_step(mut a, if m.shift { -1 } else { 1 }) }
+        if a.overlay.shown() { accept(mut a, mut r) } else { find_step(mut a, if m.shift { 1 } else { -1 }) }
         return
     }
     if key == ui.engine.HOST_KEY_BACKSPACE {
@@ -316,6 +320,7 @@ pub fn copy(mut a: App, mut r: Rig) needs { Sys } {
     let acts: Vec<ui.terminal.PaneAction> = []
     let id = a.panes[i].id
     a.panes[i].state.handle_input(.Copy, a.now, mut acts)
+    a.panes[i].state.term.clear_selection()
     a.panes[i].state.selection = .None
     a.panes[i].state.dirty = true
     apply(mut a, mut r, id, move acts)
