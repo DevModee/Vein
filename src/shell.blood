@@ -1,0 +1,142 @@
+/// Shells disponibles y cómo se lanzan con integración de prompt.
+namespace vein
+
+@derive(Copy, Eq, Show)
+pub enum Shell { Pwsh, PowerShell, Cmd, Wsl }
+
+pub fn Shell.label(s: Shell) -> str {
+    match s { .Pwsh => "PowerShell 7", .PowerShell => "PowerShell", .Cmd => "cmd", .Wsl => "WSL" }
+}
+
+pub fn Shell.tag(s: Shell) -> str {
+    match s { .Pwsh => "pwsh", .PowerShell => "powershell", .Cmd => "cmd", .Wsl => "wsl" }
+}
+
+pub fn shell_from_tag(tag: str) -> Option<Shell> {
+    if tag == "pwsh" { return .Some(.Pwsh) }
+    if tag == "powershell" { return .Some(.PowerShell) }
+    if tag == "cmd" { return .Some(.Cmd) }
+    if tag == "wsl" { return .Some(.Wsl) }
+    .None
+}
+
+/// cmd y bash no avisan cuando arranca un comando: ahí manda el Enter.
+pub fn Shell.enter_starts(s: Shell) -> bool { s is .Cmd | .Wsl }
+
+pub struct Launch {
+    pub program: str,
+    pub args: Vec<str>,
+    pub env: Vec<(str, str)>,
+}
+
+/// Envuelve el prompt del usuario (con su perfil ya cargado) sin reemplazarlo. Marca directorio,
+/// código de salida e inicio y fin de cada comando.
+priv const POWERSHELL_HOOK: str = "$$global:__vp=$$function:prompt;function global:prompt{$$o=$$?;$$x=$$global:LASTEXITCODE;$$e=[char]27;$$b=[char]7;$$c=0;if(!$$o){$$c=1;if($$x){$$c=$$x}};$$r=''+$$e+']133;D;'+$$c+$$b;$$l=$$ExecutionContext.SessionState.Path.CurrentLocation;if($$l.Provider.Name -eq 'FileSystem'){$$r+=$$e+']9;9;'+$$l.ProviderPath+$$b};$$p=& $$global:__vp;$$global:LASTEXITCODE=$$x;$$r+$$e+']133;A'+$$b+$$p+$$e+']133;B'+$$b};if(Test-Path function:PSConsoleHostReadLine){$$global:__vr=$$function:PSConsoleHostReadLine;function global:PSConsoleHostReadLine{$$l=& $$global:__vr;[Console]::Write([char]27+']133;C'+[char]7);$$l}}"
+
+priv const CMD_PROMPT: str = "$$E]133;D$$E\\$$E]9;9;$$P$$E\\$$E]133;A$$E\\$$P$$G$$E]133;B$$E\\"
+
+priv const BASH_PROMPT: str = "printf '\\033]133;D;%s\\007\\033]7;file://%s%s\\007\\033]133;A\\007' \"$$?\" \"$$HOSTNAME\" \"$$PWD\""
+
+/// `wslenv` es el valor heredado de WSLENV, que se conserva.
+pub fn launch_for(shell: Shell, cwd: str, wslenv: str) -> Launch {
+    match shell {
+        .Pwsh | .PowerShell => Launch {
+            program: if shell is .Pwsh { "pwsh.exe" } else { "powershell.exe" },
+            args: ["-NoLogo", "-NoExit", "-Command", POWERSHELL_HOOK],
+            env: [],
+        },
+        .Cmd => Launch { program: "cmd.exe", args: [], env: [("PROMPT", CMD_PROMPT)] },
+        .Wsl => {
+            let args: Vec<str> = []
+            if cwd.starts_with("/") { args.push("--cd"); args.push(cwd.clone()) }
+            let pass = "TERM:COLORTERM:PROMPT_COMMAND/u"
+            Launch {
+                program: "wsl.exe",
+                args: move args,
+                env: [
+                    ("PROMPT_COMMAND", BASH_PROMPT),
+                    ("WSLENV", if wslenv.is_empty() { pass } else { "$wslenv:$pass" }),
+                ],
+            }
+        }
+    }
+}
+
+priv fn on_path(exe: str) -> bool needs { std.sys.Env, std.sys.Fs } {
+    let path = std.sys.Env.var("PATH") ?? ""
+    for dir in path.split(";") {
+        if dir.is_empty() { continue }
+        if (std.sys.Fs.exists("$dir\\$exe") catch { _ => false }) { return true }
+    }
+    false
+}
+
+/// WSL solo se ofrece si hay una distribución instalada, no por tener `wsl.exe`.
+priv fn has_distro() -> bool needs { std.sys.Env, std.sys.Fs } {
+    let base = std.sys.Env.var("LOCALAPPDATA") ?? ""
+    if base.is_empty() { return false }
+    let found = try { std.sys.Fs.list("$base\\wsl")? } catch { _ => Vec.new<std.sys.DirEntry>() }
+    for e in found {
+        if std.sys.Fs.exists("$base\\wsl\\${e.name}\\ext4.vhdx") catch { _ => false } { return true }
+    }
+    let pkgs = try { std.sys.Fs.list("$base\\Packages")? } catch { _ => Vec.new<std.sys.DirEntry>() }
+    for e in pkgs {
+        if std.sys.Fs.exists("$base\\Packages\\${e.name}\\LocalState\\ext4.vhdx") catch { _ => false } { return true }
+    }
+    false
+}
+
+/// Shells instaladas; la primera es la predeterminada.
+pub fn detect_shells() -> Vec<Shell> needs { std.sys.Env, std.sys.Fs } {
+    let out: Vec<Shell> = []
+    if on_path("pwsh.exe") { out.push(.Pwsh) }
+    out.push(.PowerShell)
+    out.push(.Cmd)
+    if has_distro() { out.push(.Wsl) }
+    out
+}
+
+/// Último tramo de una ruta: `E:\Dev\Vein` da `Vein` y `C:\` da `C:\`.
+pub fn base_name(path: str) -> str {
+    let end = path.len()
+    while end > 0 && (path.byte(end - 1) == '\\' || path.byte(end - 1) == '/') { end -= 1 }
+    let at = end
+    while at > 0 && path.byte(at - 1) != '\\' && path.byte(at - 1) != '/' { at -= 1 }
+    if at == end || path.byte(end - 1) == ':' { return path.clone() }
+    path[at..end]
+}
+
+/// Ruta corta para mostrar: `~` por la carpeta personal y, si no entra, los dos últimos tramos.
+pub fn short_path(path: str, home: str, max: u64) -> str {
+    let p: str = path.clone()
+    if !home.is_empty() && p.lower().starts_with(home.lower())
+        && (p.len() == home.len() || p.byte(home.len()) == '\\') {
+        p = "~${p[home.len()..p.len()]}"
+    }
+    if p.len() <= max { return p }
+    let sep: u8 = if p.contains("\\") { '\\' } else { '/' }
+    let seen: u64 = 0
+    let at = p.len()
+    while at > 0 {
+        if p.byte(at - 1) == sep {
+            seen += 1
+            if seen == 2 { return "…${p[at - 1..p.len()]}" }
+        }
+        at -= 1
+    }
+    p
+}
+
+/// Agente que se está usando, según el comando que lanzó el usuario.
+pub fn agent_of(command: str) -> Option<str> {
+    let line = command.trim()
+    let end: u64 = 0
+    while end < line.len() && line.byte(end) != ' ' { end += 1 }
+    let name = base_name(line[0..end]).lower()
+    for known in ["claude", "codex", "gemini", "opencode"] {
+        if name == known || name == "$known.exe" || name == "$known.cmd" || name == "$known.ps1" {
+            return .Some(known.clone())
+        }
+    }
+    .None
+}

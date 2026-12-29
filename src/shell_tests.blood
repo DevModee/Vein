@@ -1,0 +1,35 @@
+namespace vein
+
+test "rutas cortas" {
+    assert short_path("C:\\Users\\Ana\\repo", "C:\\Users\\Ana", 40) == "~\\repo"
+    assert short_path("C:\\Users\\Anabel\\repo", "C:\\Users\\Ana", 40) == "C:\\Users\\Anabel\\repo"
+    assert short_path("E:\\Dev\\algo\\muy\\profundo\\Vein", "", 20) == "…\\profundo\\Vein"
+    assert base_name("E:\\Dev\\Vein\\") == "Vein"
+    assert base_name("C:\\") == "C:\\"
+    assert base_name("/home/ana") == "ana"
+}
+
+test "agentes por nombre de comando" {
+    assert agent_of("claude --resume") == .Some("claude")
+    assert agent_of("C:\\bin\\codex.exe exec") == .Some("codex")
+    assert agent_of("npm run claude") is .None
+}
+
+test "la integración no deja interpolaciones a medias" {
+    let l = launch_for(.PowerShell, "", "")
+    assert l.args[3].contains("$$function:prompt")
+    assert l.args[3].contains("]133;C")
+    assert !l.args[3].contains("\"")
+    let c = launch_for(.Cmd, "", "")
+    assert c.env[0].1.starts_with("$$E]133;D")
+    let w = launch_for(.Wsl, "/srv", "FOO/p")
+    assert w.args == ["--cd", "/srv"]
+    assert w.env[1].1.starts_with("FOO/p:TERM")
+}
+
+test "cada shell vuelve de su etiqueta" {
+    for s in [Shell.Pwsh, Shell.PowerShell, Shell.Cmd, Shell.Wsl] {
+        assert shell_from_tag(s.tag()) == .Some(s)
+    }
+    assert shell_from_tag("fish") is .None
+}
