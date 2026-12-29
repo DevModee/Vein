@@ -59,6 +59,11 @@ priv fn black_caption() needs { Win32 } {
     }
 }
 
+/// Si quien abrió Vein ignoraba Ctrl+C, las shells lo heredarían y no se podría cortar nada.
+priv fn allow_ctrl_c() needs { Win32 } {
+    if std.os.target() is .Windows { let _ = Win32.set_ctrl_handler(0, 0i32) }
+}
+
 priv fn restore(mut a: App, mut r: Rig, s: Saved) needs { Sys } {
     a.sidebar = s.sidebar
     for v in s.veins {
@@ -102,21 +107,37 @@ priv fn folder_arg(args: [str]) -> Option<str> needs { std.sys.Fs, std.sys.FsSys
         if args[i].starts_with("--") { continue }
         let p: str = args[i].trim().clone()
         if p.ends_with("\"") { p = p[0..p.len() - 1].clone() }
-        let here = std.sys.cwd() catch { _ => "." }
+        let here = (try std.sys.cwd()).ok() ?? "."
         let full = std.path.normalize(std.path.join(here, p))
-        let st = std.sys.Fs.stat(full) catch { _ => continue }
+        let .Some(st) = (try std.sys.Fs.stat(full)).ok() else { continue }
         if st.kind is .Dir { return .Some(full) }
     }
     .None
 }
 
 priv fn start(args: [str]) -> u8 needs { Sys, Win32, std.sys.FsSys } {
+    allow_ctrl_c()
     let home = home_dir()
     let data = data_dir(home)
-    let _ = try { std.sys.Fs.make_dir_all(data)?; true } catch { _ => false }
+    let can_write = (try std.sys.Fs.make_dir_all(data)).ok() is .Some(_)
     let folder = folder_arg(args)
+    if folder is .Some(_) { return open_app(home, data, folder, "", can_write) }
+    // La primera ventana es dueña de la sesión. Las demás arrancan limpias y no la pisan.
     let session = std.path.join(data, "sesion.json")
-    let saved: Option<Saved> = if folder is .None { load(session) } else { .None }
+    let lock = (try std.sys.Fs.try_lock_path(session)).ok() ?? .None
+    match move lock {
+        .Some(l) => {
+            let code = open_app(home, data, .None, session, can_write)
+            std.sys.Fs.Lock.release(move l)
+            code
+        }
+        .None => open_app(home, data, .None, "", can_write),
+    }
+}
+
+/// Abre la ventana y la atiende hasta que se cierra. Con `session` vacío no restaura ni guarda.
+priv fn open_app(home: str, data: str, folder: Option<str>, session: str, can_write: bool) -> u8 needs { Sys, Win32 } {
+    let saved: Option<Saved> = if session.is_empty() { .None } else { load(session) }
     let (w, h, font): (f32, f32, f32) = if saved is .Some(s) {
         (clamp(s.width, 480.0, 4000.0), clamp(s.height, 320.0, 3000.0), clamp(s.font, FONT_MIN, FONT_MAX))
     } else { (1180.0, 740.0, FONT_DEFAULT) }
@@ -133,24 +154,25 @@ priv fn start(args: [str]) -> u8 needs { Sys, Win32, std.sys.FsSys } {
     if mac { use_mac_keys(mut commands) }
     let metrics = measure(sh, faces, font)
     let a = App {
-        veins: [], active: 0, panes: [], shells: move shells, commands: move commands, home, mac,
+        veins: [], active: 0, panes: [], shells: move shells, commands: move commands, home: home.clone(), mac,
         win_w: w, win_h: h, focused: true, sidebar: true, overlay: .None, query: "", picked: 0, hits: [],
-        find: .None, usage: Usage {}, range: 1, font, metrics, faces, now: std.sys.Clock.now(),
+        find: .None, usage: Usage {}, range: 1, today: 0, font, metrics, faces, now: std.sys.Clock.now(),
         toast: "", toast_until: 0, pending: [], dirty: true,
     }
     let scene = ui.Scene.open<Msg>(1024, w, h)
     scene.prefer(.Instant)
-    let hooks: str = if std.os.target() is .Windows { "" } else { write_hooks(data, a.home) }
+    let hooks: str = if std.os.target() is .Windows { "" } else { (try write_hooks(data, a.home)).ok() ?? "" }
     let r = Rig {
         sh: move sh, scene: move scene, links: [], rx: std.bytes.Bytes.with_capacity(65536), keys: ui.terminal.InputTracker.new(),
-        hooks, wslenv: (std.sys.Env.var("WSLENV") ?? "").clone(), next_id: 0, px: -1.0, py: -1.0, grab: .None, drag: .None,
+        hooks, data: data.clone(), wslenv: (std.sys.Env.var("WSLENV") ?? "").clone(), next_id: 0, px: -1.0, py: -1.0, grab: .None, drag: .None,
         last_io: 0, ime: .None, title: "", quit: false,
     }
     if folder is .Some(dir) {
         new_vein(mut a, mut r, a.shells[0].shell, dir)
     } else if saved is .Some(s) { restore(mut a, mut r, s) }
     if a.veins.is_empty() { new_vein(mut a, mut r, a.shells[0].shell, a.home.clone()) }
-    loop_until_quit(mut a, mut r, if folder is .None { session } else { "" })
+    if !can_write { toast(mut a, "No se puede escribir en $data: la sesión no se va a guardar") }
+    loop_until_quit(mut a, mut r, session)
     let Rig { sh: win, scene: sc, links, .. } = move r
     for l in move links { let Link { tty, .. } = move l; let _ = tty.kill_and_close() }
     sc.close()
@@ -170,6 +192,9 @@ priv fn loop_until_quit(mut a: App, mut r: Rig, session: str) needs { Sys } {
     let last_draw: u64 = 0
     let last_save: u64 = 0
     let stored: str = ""
+    let warned = false
+    let index = std.path.join(r.data, "uso.json")
+    let reading = false
     let shown = false
     let frames: u64 = 0
     let pulses: str = ""
@@ -184,6 +209,7 @@ priv fn loop_until_quit(mut a: App, mut r: Rig, session: str) needs { Sys } {
             a.panes[i].state.tick(a.now, mut acts)
             if acts.len() > 0 { apply(mut a, mut r, id, move acts) }
         }
+        if a.overlay is .Usage { reading = read_usage(mut a, index, reading) } else { reading = false }
         let visible: Vec<u64> = if a.active < a.veins.len() { a.veins[a.active].tree.leaves() } else { [] }
         let want = a.dirty || frames < WARMUP_FRAMES || r.sh.has_pending_submit()
         for id in visible {
@@ -229,10 +255,13 @@ priv fn loop_until_quit(mut a: App, mut r: Rig, session: str) needs { Sys } {
         if elapsed(last_save, a.now) >= SAVE_NS && !session.is_empty() {
             last_save = a.now
             let text = std.json.encode_pretty(snapshot(a))
-            if text != stored && store(session, text) { stored = move text }
+            if text != stored {
+                if (try store(session, text)).ok() is .Some(_) { stored = move text }
+                else if !warned { warned = true; toast(mut a, "No se pudo guardar la sesión") }
+            }
         }
         let quiet = elapsed(r.last_io, a.now)
-        let wait: u64 = if want { 1 } else if quiet < 200_000_000 { 1 } else if a.focused { 8 } else { 25 }
+        let wait: u64 = if reading && !(a.usage.phase is .Done) { 0 } else if want { 1 } else if quiet < 200_000_000 { 1 } else if a.focused { 8 } else { 25 }
         let n: u64 = {
             let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut evs, 0, EVENTS)
             r.sh.poll(wait, mut into)
@@ -246,7 +275,24 @@ priv fn loop_until_quit(mut a: App, mut r: Rig, session: str) needs { Sys } {
             if r.quit { break }
         }
     }
-    if !session.is_empty() && !a.veins.is_empty() { let _ = store(session, std.json.encode_pretty(snapshot(a))) }
+    if !session.is_empty() && !a.veins.is_empty() { let _ = try store(session, std.json.encode_pretty(snapshot(a))) }
+}
+
+/// Lee registros durante unos milisegundos por vuelta mientras el panel está abierto.
+priv fn read_usage(mut a: App, index: str, reading: bool) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    if !reading {
+        a.usage.begin(a.home, index)
+        a.today = std.num.max<i64>(0, (std.time.wall_ns() / 1_000_000_000 + a.usage.offset_s) / 86400).to_u64()
+        a.dirty = true
+        return true
+    }
+    if a.usage.phase is .Done { return true }
+    let start = std.sys.Clock.now()
+    while elapsed(start, std.sys.Clock.now()) < 6_000_000 {
+        if a.usage.step(index) { a.dirty = true; break }
+    }
+    if elapsed(a.usage.drawn, start) > 120_000_000 { a.usage.drawn = start; a.dirty = true }
+    true
 }
 
 priv fn sync_title(a: App, mut r: Rig) needs { ui.WindowHost } {

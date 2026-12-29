@@ -20,6 +20,8 @@ pub struct Rig {
     pub rx: std.bytes.Bytes,
     pub keys: ui.terminal.InputTracker,
     pub hooks: str,
+    /// Carpeta de datos de Vein.
+    pub data: str,
     pub wslenv: str,
     pub next_id: u64,
     pub px: f32,
@@ -90,7 +92,7 @@ pub fn bind_faces(mut sh: ui.Window) -> Faces needs { ui.WindowHost } {
 
 priv fn usable_dir(path: str) -> bool needs { std.sys.Fs } {
     if path.is_empty() { return false }
-    (std.sys.Fs.stat(path) catch { _ => return false }).kind is .Dir
+    if (try std.sys.Fs.stat(path)).ok() is .Some(st) { st.kind is .Dir } else { false }
 }
 
 /// Crea el panel y lanza su shell en `cwd`; si la carpeta ya no existe, en la personal.
@@ -206,7 +208,7 @@ priv fn osc(mut a: App, r: Rig, pane: u64, ev: vt.OscExtEvent) needs { ui.Window
         }
         // Un programa puede escribir el portapapeles, nunca leerlo.
         .Clipboard { data: .Some(b64), .. } => {
-            let raw = try { std.enc.base64_decode_vec(b64.view_of(), .Standard)? } catch { _ => Vec.new<u8>() }
+            let raw = (try std.enc.base64_decode_vec(b64.view_of(), .Standard)).ok() ?? Vec.new<u8>()
             let text = std.bytes.to_str(raw.view_of()) ?? ""
             if !text.is_empty() { let _ = r.sh.clipboard_write(text) }
         }
@@ -215,19 +217,15 @@ priv fn osc(mut a: App, r: Rig, pane: u64, ev: vt.OscExtEvent) needs { ui.Window
 }
 
 priv fn open_link(mut a: App, t: ui.terminal.LinkTarget) needs { ui.desktop.Host } {
-    let ok = try {
-        match t {
-            .Url(u) => ui.desktop.open_url(u)?,
-            .File { path, .. } => ui.desktop.reveal_file(path)?,
-        }
-        true
-    } catch { _ => false }
-    if !ok { toast(mut a, "No se pudo abrir el enlace") }
+    let done = match t {
+        .Url(u) => (try ui.desktop.open_url(u)).ok(),
+        .File { path, .. } => (try ui.desktop.reveal_file(path)).ok(),
+    }
+    if done is .None { toast(mut a, "No se pudo abrir el enlace") }
 }
 
 pub fn open_folder(mut a: App, path: str) needs { ui.desktop.Host } {
-    let ok = try { ui.desktop.reveal_file(path)?; true } catch { _ => false }
-    if !ok { toast(mut a, "No se pudo abrir la carpeta") }
+    if (try ui.desktop.reveal_file(path)).ok() is .None { toast(mut a, "No se pudo abrir la carpeta") }
 }
 
 /// Pega el portapapeles. Si son varias líneas y el programa las ejecutaría de una, pregunta.
