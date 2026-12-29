@@ -28,7 +28,7 @@ test "no hay comandos repetidos" {
     for i in 0..list.len() {
         for j in i + 1..list.len() { assert list[i].action != list[j].action }
     }
-    assert list.len() == 25
+    assert list.len() == 27
 }
 
 test "en macOS los atajos van con Cmd y Ctrl queda libre" {

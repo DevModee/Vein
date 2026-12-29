@@ -5,6 +5,8 @@ namespace vein
 pub enum Action {
     NewVein,
     NewVeinIn(Shell),
+    OpenIn,
+    Closed,
     CloseVein,
     RenameVein,
     NextVein,
@@ -32,40 +34,41 @@ pub struct Command {
     pub action: Action,
     pub title: str,
     pub keys: str,
-    pub icon: str,
 }
 
-priv fn cmd(action: Action, title: str, keys: str, icon: str) -> Command {
-    Command { action, title: title.clone(), keys: keys.clone(), icon: icon.clone() }
+priv fn cmd(action: Action, title: str, keys: str) -> Command {
+    Command { action, title: title.clone(), keys: keys.clone() }
 }
 
 /// Comandos fijos, en el orden en que los muestra la paleta sin texto.
 pub fn catalog(shells: [Shell]) -> Vec<Command> {
-    let out: Vec<Command> = [cmd(.NewVein, "Nueva vena", "Ctrl+Shift+T", "plus")]
-    for s in shells { out.push(cmd(.NewVeinIn(s), "Nueva vena con ${s.label()}", "", "terminal")) }
+    let out: Vec<Command> = [cmd(.NewVein, "Nueva vena", "Ctrl+Shift+T")]
+    for s in shells { out.push(cmd(.NewVeinIn(s), "Nueva vena con ${s.label()}", "")) }
     out.append_move([
-        cmd(.SplitRight, "Dividir a la derecha", "Alt+Shift++", "rectangle.split.2x1.fill"),
-        cmd(.SplitDown, "Dividir abajo", "Alt+Shift+-", "rectangle.bottomthird.inset.filled"),
-        cmd(.Find, "Buscar en la terminal", "Ctrl+Shift+F", "magnifyingglass"),
-        cmd(.Usage, "Uso de agentes", "Ctrl+Shift+U", "chart.bar"),
-        cmd(.Sidebar, "Mostrar u ocultar las venas", "Ctrl+Shift+B", "sidebar.left"),
-        cmd(.RenameVein, "Renombrar vena", "Ctrl+Shift+R", "pencil"),
-        cmd(.OpenFolder, "Abrir la carpeta", "", "folder"),
-        cmd(.Clear, "Limpiar la terminal", "Ctrl+Shift+K", "trash"),
-        cmd(.Copy, "Copiar", "Ctrl+Shift+C", "doc.on.doc"),
-        cmd(.Paste, "Pegar", "Ctrl+V", "clipboard"),
-        cmd(.NextVein, "Vena siguiente", "Ctrl+Tab", "arrow.down"),
-        cmd(.PrevVein, "Vena anterior", "Ctrl+Shift+Tab", "arrow.up"),
-        cmd(.Focus(.Left), "Foco a la izquierda", "Alt+←", "arrow.left"),
-        cmd(.Focus(.Right), "Foco a la derecha", "Alt+→", "arrow.right"),
-        cmd(.Focus(.Up), "Foco arriba", "Alt+↑", "arrow.up"),
-        cmd(.Focus(.Down), "Foco abajo", "Alt+↓", "arrow.down"),
-        cmd(.ZoomIn, "Agrandar la letra", "Ctrl++", "plus.circle"),
-        cmd(.ZoomOut, "Achicar la letra", "Ctrl+-", "minus.circle"),
-        cmd(.ZoomReset, "Tamaño de letra normal", "Ctrl+0", "arrow.counterclockwise"),
-        cmd(.ClosePane, "Cerrar panel", "Ctrl+Shift+W", "xmark"),
-        cmd(.CloseVein, "Cerrar vena", "", "xmark.circle"),
-        cmd(.Quit, "Salir de Vein", "", "return"),
+        cmd(.OpenIn, "Nueva vena en una carpeta", "Ctrl+Shift+O"),
+        cmd(.Closed, "Reabrir una vena cerrada", "Ctrl+Shift+H"),
+        cmd(.SplitRight, "Dividir a la derecha", "Alt+Shift++"),
+        cmd(.SplitDown, "Dividir abajo", "Alt+Shift+-"),
+        cmd(.Find, "Buscar en la terminal", "Ctrl+Shift+F"),
+        cmd(.Usage, "Uso de agentes", "Ctrl+Shift+U"),
+        cmd(.Sidebar, "Mostrar u ocultar las venas", "Ctrl+Shift+B"),
+        cmd(.RenameVein, "Renombrar vena", "Ctrl+Shift+R"),
+        cmd(.OpenFolder, "Abrir la carpeta", ""),
+        cmd(.Clear, "Limpiar la terminal", "Ctrl+Shift+K"),
+        cmd(.Copy, "Copiar", "Ctrl+Shift+C"),
+        cmd(.Paste, "Pegar", "Ctrl+V"),
+        cmd(.NextVein, "Vena siguiente", "Ctrl+Tab"),
+        cmd(.PrevVein, "Vena anterior", "Ctrl+Shift+Tab"),
+        cmd(.Focus(.Left), "Foco a la izquierda", "Alt+←"),
+        cmd(.Focus(.Right), "Foco a la derecha", "Alt+→"),
+        cmd(.Focus(.Up), "Foco arriba", "Alt+↑"),
+        cmd(.Focus(.Down), "Foco abajo", "Alt+↓"),
+        cmd(.ZoomIn, "Agrandar la letra", "Ctrl++"),
+        cmd(.ZoomOut, "Achicar la letra", "Ctrl+-"),
+        cmd(.ZoomReset, "Tamaño de letra normal", "Ctrl+0"),
+        cmd(.ClosePane, "Cerrar panel", "Ctrl+Shift+W"),
+        cmd(.CloseVein, "Cerrar vena", ""),
+        cmd(.Quit, "Salir de Vein", ""),
     ])
     out
 }
@@ -102,6 +105,8 @@ pub fn action_for(code: i32, shift: bool, alt: bool, ctrl: bool) -> Option<Actio
             'r' => .Some(.RenameVein),
             'd' => .Some(.SplitRight),
             'e' => .Some(.SplitDown),
+            'o' => .Some(.OpenIn),
+            'h' => .Some(.Closed),
             _ => .None,
         }
     }
@@ -133,19 +138,19 @@ pub fn mac_action_for(code: i32, shift: bool, alt: bool, ctrl: bool, cmd: bool) 
     let c = letter(code)
     if c == '+' || c == '=' { return .Some(.ZoomIn) }
     if c == '-' || c == '_' { return .Some(.ZoomOut) }
-    if shift { return match c { 'p' => .Some(.Palette), 'd' => .Some(.SplitDown), 'r' => .Some(.RenameVein), 'w' => .Some(.CloseVein), _ => .None } }
+    if shift { return match c { 'p' => .Some(.Palette), 'd' => .Some(.SplitDown), 'r' => .Some(.RenameVein), 'w' => .Some(.CloseVein), 'h' => .Some(.Closed), _ => .None } }
     if c == '0' { return .Some(.ZoomReset) }
     if c >= '1' && c <= '9' { return .Some(.GoVein((c - '1').to_u64())) }
     match c {
         't' => .Some(.NewVein), 'w' => .Some(.ClosePane), 'd' => .Some(.SplitRight), 'f' => .Some(.Find),
         'b' => .Some(.Sidebar), 'u' => .Some(.Usage), 'k' => .Some(.Clear), 'c' => .Some(.Copy),
-        'v' => .Some(.Paste), 'q' => .Some(.Quit), _ => .None,
+        'v' => .Some(.Paste), 'o' => .Some(.OpenIn), 'q' => .Some(.Quit), _ => .None,
     }
 }
 
 priv fn mac_keys(action: Action) -> str {
     match action {
-        .NewVein => "⌘T", .SplitRight => "⌘D", .SplitDown => "⇧⌘D", .Find => "⌘F", .Usage => "⌘U", .Sidebar => "⌘B",
+        .NewVein => "⌘T", .OpenIn => "⌘O", .Closed => "⇧⌘H", .SplitRight => "⌘D", .SplitDown => "⇧⌘D", .Find => "⌘F", .Usage => "⌘U", .Sidebar => "⌘B",
         .RenameVein => "⇧⌘R", .Clear => "⌘K", .Copy => "⌘C", .Paste => "⌘V", .NextVein => "⌃⇥", .PrevVein => "⌃⇧⇥",
         .Focus(.Left) => "⌥⌘←", .Focus(.Right) => "⌥⌘→", .Focus(.Up) => "⌥⌘↑", .Focus(.Down) => "⌥⌘↓",
         .ZoomIn => "⌘+", .ZoomOut => "⌘-", .ZoomReset => "⌘0", .ClosePane => "⌘W", .CloseVein => "⇧⌘W",
