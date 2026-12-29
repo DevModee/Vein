@@ -1,0 +1,16 @@
+namespace vein
+
+test "todos los logos se dibujan y no quedan vacíos" {
+    for l in LOGOS {
+        let text = std.bytes.of_str(l.svg())
+        let s = svg.render(text.view_of(), 32, 32)?
+        assert s.width == 32 && s.height == 32
+        let solid: u64 = 0
+        for i in 0..1024u64 { if s.pixels[i * 4 + 3] > 127u8 { solid += 1 } }
+        assert solid > 60 && solid < 1000
+    }
+}
+
+test "el orden de los logos es el de la lista" {
+    for i in 0..LOGOS.len() { assert LOGOS[i].order() == i }
+}
