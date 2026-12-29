@@ -1,0 +1,142 @@
+/// Acciones de Vein, sus atajos y el filtro de la paleta de comandos.
+namespace vein
+
+@derive(Copy, Eq, Show)
+pub enum Action {
+    NewVein,
+    NewVeinIn(Shell),
+    CloseVein,
+    RenameVein,
+    NextVein,
+    PrevVein,
+    GoVein(u64),
+    SplitRight,
+    SplitDown,
+    Focus(Side),
+    ClosePane,
+    Find,
+    Clear,
+    Copy,
+    Paste,
+    Sidebar,
+    Palette,
+    Usage,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
+    OpenFolder,
+    Quit,
+}
+
+pub struct Command {
+    pub action: Action,
+    pub title: str,
+    pub keys: str,
+    pub icon: str,
+}
+
+priv fn cmd(action: Action, title: str, keys: str, icon: str) -> Command {
+    Command { action, title: title.clone(), keys: keys.clone(), icon: icon.clone() }
+}
+
+/// Comandos fijos, en el orden en que los muestra la paleta sin texto.
+pub fn catalog(shells: [Shell]) -> Vec<Command> {
+    let out: Vec<Command> = [cmd(.NewVein, "Nueva vena", "Ctrl+Shift+T", "plus")]
+    for s in shells { out.push(cmd(.NewVeinIn(s), "Nueva vena con ${s.label()}", "", "terminal")) }
+    out.append_move([
+        cmd(.SplitRight, "Dividir a la derecha", "Alt+Shift++", "rectangle.split.2x1.fill"),
+        cmd(.SplitDown, "Dividir abajo", "Alt+Shift+-", "rectangle.bottomthird.inset.filled"),
+        cmd(.Find, "Buscar en la terminal", "Ctrl+Shift+F", "magnifyingglass"),
+        cmd(.Usage, "Uso de agentes", "Ctrl+Shift+U", "chart.bar"),
+        cmd(.Sidebar, "Mostrar u ocultar las venas", "Ctrl+Shift+B", "sidebar.left"),
+        cmd(.RenameVein, "Renombrar vena", "Ctrl+Shift+R", "pencil"),
+        cmd(.OpenFolder, "Abrir la carpeta en el Explorador", "", "folder"),
+        cmd(.Clear, "Limpiar la terminal", "Ctrl+Shift+K", "trash"),
+        cmd(.Copy, "Copiar", "Ctrl+Shift+C", "doc.on.doc"),
+        cmd(.Paste, "Pegar", "Ctrl+V", "clipboard"),
+        cmd(.NextVein, "Vena siguiente", "Ctrl+Tab", "arrow.down"),
+        cmd(.PrevVein, "Vena anterior", "Ctrl+Shift+Tab", "arrow.up"),
+        cmd(.Focus(.Left), "Foco a la izquierda", "Alt+←", "arrow.left"),
+        cmd(.Focus(.Right), "Foco a la derecha", "Alt+→", "arrow.right"),
+        cmd(.Focus(.Up), "Foco arriba", "Alt+↑", "arrow.up"),
+        cmd(.Focus(.Down), "Foco abajo", "Alt+↓", "arrow.down"),
+        cmd(.ZoomIn, "Agrandar la letra", "Ctrl++", "plus.circle"),
+        cmd(.ZoomOut, "Achicar la letra", "Ctrl+-", "minus.circle"),
+        cmd(.ZoomReset, "Tamaño de letra normal", "Ctrl+0", "arrow.counterclockwise"),
+        cmd(.ClosePane, "Cerrar panel", "Ctrl+Shift+W", "xmark"),
+        cmd(.CloseVein, "Cerrar vena", "", "xmark.circle"),
+        cmd(.Quit, "Salir de Vein", "", "return"),
+    ])
+    out
+}
+
+priv fn letter(code: i32) -> u8 {
+    if code >= 65 && code <= 90 { return (code + 32).to_u8() }
+    if code > 32 && code < 127 { return code.to_u8() }
+    0
+}
+
+/// Atajo de Vein para una tecla, o `.None` si la tecla es de la terminal.
+pub fn action_for(code: i32, shift: bool, alt: bool, ctrl: bool) -> Option<Action> {
+    let c = letter(code)
+    if ctrl && !alt {
+        if code == ui.engine.HOST_KEY_TAB { return .Some(if shift { .PrevVein } else { .NextVein }) }
+        if c == '+' || c == '=' { return .Some(.ZoomIn) }
+        if c == '-' || c == '_' { return .Some(.ZoomOut) }
+        if !shift {
+            if c == '0' { return .Some(.ZoomReset) }
+            if c >= '1' && c <= '9' { return .Some(.GoVein((c - '1').to_u64())) }
+            if c == 'v' { return .Some(.Paste) }
+            return .None
+        }
+        return match c {
+            't' => .Some(.NewVein),
+            'w' => .Some(.ClosePane),
+            'p' => .Some(.Palette),
+            'f' => .Some(.Find),
+            'b' => .Some(.Sidebar),
+            'u' => .Some(.Usage),
+            'k' => .Some(.Clear),
+            'c' => .Some(.Copy),
+            'v' => .Some(.Paste),
+            'r' => .Some(.RenameVein),
+            'd' => .Some(.SplitRight),
+            'e' => .Some(.SplitDown),
+            _ => .None,
+        }
+    }
+    if alt && !ctrl {
+        if shift {
+            if c == '+' || c == '=' || c == '*' { return .Some(.SplitRight) }
+            if c == '-' || c == '_' { return .Some(.SplitDown) }
+            return .None
+        }
+        if code == ui.engine.HOST_KEY_LEFT { return .Some(.Focus(.Left)) }
+        if code == ui.engine.HOST_KEY_RIGHT { return .Some(.Focus(.Right)) }
+        if code == ui.engine.HOST_KEY_UP { return .Some(.Focus(.Up)) }
+        if code == ui.engine.HOST_KEY_DOWN { return .Some(.Focus(.Down)) }
+    }
+    .None
+}
+
+/// Minúsculas y sin tildes, para que "tamano" encuentre "Tamaño".
+pub fn fold(s: str) -> str {
+    let out: str = ""
+    for c in s.lower().chars() {
+        let plain: str = match c {
+            0xE1 => "a", 0xE9 => "e", 0xED => "i", 0xF3 => "o", 0xFA | 0xFC => "u", 0xF1 => "n",
+            _ => std.text.from_scalar(c),
+        }
+        out.push(plain)
+    }
+    out
+}
+
+/// Verdadero si cada palabra de `query` aparece en `text`.
+pub fn matches(text: str, query: str) -> bool {
+    let hay = fold(text)
+    for word in fold(query).split(" ") {
+        if !word.is_empty() && !hay.contains(word) { return false }
+    }
+    true
+}

@@ -1,0 +1,32 @@
+namespace vein
+
+test "la paleta busca por palabras y sin tildes" {
+    assert matches("Tamaño de letra normal", "tamano")
+    assert matches("Dividir a la derecha", "der div")
+    assert !matches("Dividir a la derecha", "abajo")
+    assert matches("Cualquier cosa", "")
+}
+
+test "los atajos de la terminal quedan libres" {
+    assert action_for('c', false, false, true) is .None
+    assert action_for('d', false, false, true) is .None
+    assert action_for('a', false, false, false) is .None
+    assert action_for(ui.engine.HOST_KEY_LEFT, false, false, false) is .None
+}
+
+test "atajos de Vein" {
+    assert action_for('p', true, false, true) == .Some(.Palette)
+    assert action_for('T', true, false, true) == .Some(.NewVein)
+    assert action_for('v', false, false, true) == .Some(.Paste)
+    assert action_for(ui.engine.HOST_KEY_TAB, true, false, true) == .Some(.PrevVein)
+    assert action_for('3', false, false, true) == .Some(.GoVein(2))
+    assert action_for(ui.engine.HOST_KEY_UP, false, true, false) == .Some(.Focus(.Up))
+}
+
+test "no hay comandos repetidos" {
+    let list = catalog([.PowerShell, .Cmd])
+    for i in 0..list.len() {
+        for j in i + 1..list.len() { assert list[i].action != list[j].action }
+    }
+    assert list.len() == 25
+}
