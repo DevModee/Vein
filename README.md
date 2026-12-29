@@ -1,6 +1,6 @@
 # Vein
 
-Terminal nativa y personal, escrita en [Blood](https://blood-lang.org). Pestañas y paneles que se dividen, sesiones que vuelven al abrir y una vista del uso de Claude Code y Codex leída de este equipo.
+Terminal nativa y personal, escrita en [Blood](https://blood-lang.org). Venas agrupadas por proyecto, paneles que se dividen, sesiones que vuelven al abrir y una vista del uso de Claude Code y Codex leída de este equipo.
 
 ![Vein](brand/vein-icon.svg)
 
@@ -11,9 +11,9 @@ Hace falta Blood 0.0.25.
 Windows:
 
     blood build vein.main -o build/vein.exe
-    powershell -ExecutionPolicy Bypass -File scripts/install.ps1
+    Instalar.cmd
 
-Queda en el menú Inicio y como `vein` en Win+R. Con `-Explorador` suma "Abrir en Vein" al clic derecho en carpetas y con `-Desinstalar` se va.
+`Instalar.cmd` también anda con doble clic. Vein queda en el menú Inicio, como `vein` en Win+R y como "Abrir en Vein" en el clic derecho de las carpetas. `Instalar.cmd -SinExplorador` no toca el clic derecho e `Instalar.cmd -Desinstalar` saca todo.
 
 macOS y Linux: `scripts/install.sh`. El código compila para los dos, pero todavía no se probó en una máquina real.
 
@@ -22,6 +22,8 @@ macOS y Linux: `scripts/install.sh`. El código compila para los dos, pero todav
 | Acción | Windows y Linux | macOS |
 |---|---|---|
 | Nueva vena | Ctrl+Shift+T | ⌘T |
+| Nueva vena en una carpeta | Ctrl+Shift+O | ⌘O |
+| Reabrir una vena cerrada | Ctrl+Shift+H | ⇧⌘H |
 | Cerrar panel | Ctrl+Shift+W | ⌘W |
 | Vena siguiente, anterior | Ctrl+Tab, Ctrl+Shift+Tab | ⌃⇥, ⌃⇧⇥ |
 | Ir a la vena 1 a 9 | Ctrl+1 a Ctrl+9 | ⌘1 a ⌘9 |
@@ -37,6 +39,12 @@ macOS y Linux: `scripts/install.sh`. El código compila para los dos, pero todav
 ## Datos
 
 La sesión guarda carpetas, nombres y divisiones, nunca la salida ni los comandos. Vive en `%LOCALAPPDATA%\Vein`, `~/Library/Application Support/Vein` o `~/.local/share/vein`. Vein no tiene telemetría.
+
+## Letras y logos
+
+La terminal usa [Maple Mono](https://github.com/subframe7536/maple-font), redondeada y con ligaduras. La interfaz usa Vein Sans, una versión de [Google Sans Flex](https://github.com/googlefonts/googlesans-flex) con las puntas redondeadas que arma `scripts/fonts.py`. Las dos son OFL 1.1 y vienen en `assets/fonts` con sus licencias.
+
+Los logos de Claude, OpenAI, Gemini y opencode son los originales, tomados de [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT). Cada marca es de su dueño.
 
 ## Desarrollo
 
