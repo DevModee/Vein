@@ -46,3 +46,10 @@ test "los scripts respetan la configuración del usuario" {
         assert rc.contains("133;")
     }
 }
+
+test "la carpeta pedida puede ser absoluta o relativa" {
+    assert full_path(.Windows, "E:\\Dev", "C:\\Windows") == "C:\\Windows"
+    assert full_path(.Windows, "E:\\Dev", ".") == "E:\\Dev"
+    assert full_path(.Posix, "/home/ana", "repo") == "/home/ana/repo"
+    assert full_path(.Posix, "/home/ana", "/etc") == "/etc"
+}

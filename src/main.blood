@@ -103,16 +103,21 @@ priv fn read_ime(sh: ui.Window, kind: u32) -> str needs { ui.WindowHost } {
 
 /// Primer argumento que sea una carpeta: `vein .` o "Abrir en Vein" del Explorador.
 priv fn folder_arg(args: [str]) -> Option<str> needs { std.sys.Fs, std.sys.FsSys } {
-    for i in 1..args.len() {
+    for i in 0..args.len() {
         if args[i].starts_with("--") { continue }
         let p: str = args[i].trim().clone()
         if p.ends_with("\"") { p = p[0..p.len() - 1].clone() }
         let here = (try std.sys.cwd()).ok() ?? "."
-        let full = std.path.normalize(std.path.join(here, p))
+        let full = full_path(std.path.host_flavor(), here, p)
         let .Some(st) = (try std.sys.Fs.stat(full)).ok() else { continue }
         if st.kind is .Dir { return .Some(full) }
     }
     .None
+}
+
+/// `p` vista desde `base`; si ya es absoluta queda como está.
+pub fn full_path(flavor: std.path.PathFlavor, base: str, p: str) -> str {
+    std.path.normalize_in(flavor, std.path.join_in(flavor, base, p))
 }
 
 priv fn start(args: [str]) -> u8 needs { Sys, Win32, std.sys.FsSys } {
@@ -137,7 +142,8 @@ priv fn start(args: [str]) -> u8 needs { Sys, Win32, std.sys.FsSys } {
 
 /// Abre la ventana y la atiende hasta que se cierra. Con `session` vacío no restaura ni guarda.
 priv fn open_app(home: str, data: str, folder: Option<str>, session: str, can_write: bool) -> u8 needs { Sys, Win32 } {
-    let saved: Option<Saved> = if session.is_empty() { .None } else { load(session) }
+    // Las ventanas sin sesión igual toman el tamaño y la letra de la última.
+    let saved = load(std.path.join(data, "sesion.json"))
     let (w, h, font): (f32, f32, f32) = if saved is .Some(s) {
         (clamp(s.width, 480.0, 4000.0), clamp(s.height, 320.0, 3000.0), clamp(s.font, FONT_MIN, FONT_MAX))
     } else { (1180.0, 740.0, FONT_DEFAULT) }
@@ -169,7 +175,7 @@ priv fn open_app(home: str, data: str, folder: Option<str>, session: str, can_wr
     }
     if folder is .Some(dir) {
         new_vein(mut a, mut r, a.shells[0].shell, dir)
-    } else if saved is .Some(s) { restore(mut a, mut r, s) }
+    } else if saved is .Some(s) && !session.is_empty() { restore(mut a, mut r, s) }
     if a.veins.is_empty() { new_vein(mut a, mut r, a.shells[0].shell, a.home.clone()) }
     if !can_write { toast(mut a, "No se puede escribir en $data: la sesión no se va a guardar") }
     loop_until_quit(mut a, mut r, session)
