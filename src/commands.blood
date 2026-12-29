@@ -23,6 +23,7 @@ pub enum Action {
     Sidebar,
     Palette,
     Usage,
+    Settings,
     ZoomIn,
     ZoomOut,
     ZoomReset,
@@ -36,131 +37,117 @@ pub struct Command {
     pub keys: str,
 }
 
-priv fn cmd(action: Action, title: str, keys: str) -> Command {
-    Command { action, title: title.clone(), keys: keys.clone() }
+/// Nombre con el que una acción se guarda en la configuración.
+pub fn Action.id(a: Action) -> str {
+    match a {
+        .Focus(side) => match side { .Left => "FocusLeft", .Right => "FocusRight", .Up => "FocusUp", .Down => "FocusDown" },
+        .NewVeinIn(s) => "NewVein:${s.tag()}",
+        _ => std.text.replace("$a", "Action.", ""),
+    }
 }
 
-/// Comandos fijos, en el orden en que los muestra la paleta sin texto.
-pub fn catalog(shells: [Shell]) -> Vec<Command> {
-    let out: Vec<Command> = [cmd(.NewVein, "Nueva vena", "Ctrl+Shift+T")]
-    for s in shells { out.push(cmd(.NewVeinIn(s), "Nueva vena con ${s.label()}", "")) }
-    out.append_move([
-        cmd(.OpenIn, "Nueva vena en una carpeta", "Ctrl+Shift+O"),
-        cmd(.Closed, "Reabrir una vena cerrada", "Ctrl+Shift+H"),
-        cmd(.SplitRight, "Dividir a la derecha", "Alt+Shift++"),
-        cmd(.SplitDown, "Dividir abajo", "Alt+Shift+-"),
-        cmd(.Find, "Buscar en la terminal", "Ctrl+Shift+F"),
-        cmd(.Usage, "Uso de agentes", "Ctrl+Shift+U"),
-        cmd(.Sidebar, "Mostrar u ocultar las venas", "Ctrl+Shift+B"),
-        cmd(.RenameVein, "Renombrar vena", "Ctrl+Shift+R"),
-        cmd(.OpenFolder, "Abrir la carpeta", ""),
-        cmd(.Clear, "Limpiar la terminal", "Ctrl+Shift+K"),
-        cmd(.Copy, "Copiar", "Ctrl+Shift+C"),
-        cmd(.Paste, "Pegar", "Ctrl+V"),
-        cmd(.NextVein, "Vena siguiente", "Ctrl+Tab"),
-        cmd(.PrevVein, "Vena anterior", "Ctrl+Shift+Tab"),
-        cmd(.Focus(.Left), "Foco a la izquierda", "Alt+←"),
-        cmd(.Focus(.Right), "Foco a la derecha", "Alt+→"),
-        cmd(.Focus(.Up), "Foco arriba", "Alt+↑"),
-        cmd(.Focus(.Down), "Foco abajo", "Alt+↓"),
-        cmd(.ZoomIn, "Agrandar la letra", "Ctrl++"),
-        cmd(.ZoomOut, "Achicar la letra", "Ctrl+-"),
-        cmd(.ZoomReset, "Tamaño de letra normal", "Ctrl+0"),
-        cmd(.ClosePane, "Cerrar panel", "Ctrl+Shift+W"),
-        cmd(.CloseVein, "Cerrar vena", ""),
-        cmd(.Quit, "Salir de Vein", ""),
-    ])
+/// Comandos fijos, en el orden en que los muestra la paleta sin texto: título, atajo y atajo en macOS.
+priv const CATALOG: [(Action, str, str, str); 27] = [
+    (.NewVein, "New vein", "Ctrl+Shift+T", "⌘T"),
+    (.OpenIn, "New vein in a folder", "Ctrl+Shift+O", "⌘O"),
+    (.Closed, "Reopen a closed vein", "Ctrl+Shift+H", "⇧⌘H"),
+    (.SplitRight, "Split right", "Alt+Shift++", "⌘D"),
+    (.SplitDown, "Split down", "Alt+Shift+-", "⇧⌘D"),
+    (.Find, "Find in the terminal", "Ctrl+Shift+F", "⌘F"),
+    (.Settings, "Settings", "Ctrl+,", "⌘,"),
+    (.Usage, "Agent usage", "Ctrl+Shift+U", "⌘U"),
+    (.Sidebar, "Show or hide the sidebar", "Ctrl+Shift+B", "⌘B"),
+    (.RenameVein, "Rename vein", "Ctrl+Shift+R", "⇧⌘R"),
+    (.OpenFolder, "Open the folder", "", ""),
+    (.Clear, "Clear the terminal", "Ctrl+Shift+K", "⌘K"),
+    (.Copy, "Copy", "Ctrl+Shift+C", "⌘C"),
+    (.Paste, "Paste", "Ctrl+V", "⌘V"),
+    (.NextVein, "Next vein", "Ctrl+Tab", "⌃⇥"),
+    (.PrevVein, "Previous vein", "Ctrl+Shift+Tab", "⌃⇧⇥"),
+    (.Focus(.Left), "Focus left", "Alt+←", "⌥⌘←"),
+    (.Focus(.Right), "Focus right", "Alt+→", "⌥⌘→"),
+    (.Focus(.Up), "Focus up", "Alt+↑", "⌥⌘↑"),
+    (.Focus(.Down), "Focus down", "Alt+↓", "⌥⌘↓"),
+    (.ZoomIn, "Bigger text", "Ctrl++", "⌘+"),
+    (.ZoomOut, "Smaller text", "Ctrl+-", "⌘-"),
+    (.ZoomReset, "Normal text size", "Ctrl+0", "⌘0"),
+    (.ClosePane, "Close pane", "Ctrl+Shift+W", "⌘W"),
+    (.CloseVein, "Close vein", "", "⇧⌘W"),
+    (.Palette, "Command palette", "Ctrl+Shift+P", "⇧⌘P"),
+    (.Quit, "Quit Vein", "", "⌘Q"),
+]
+
+/// Los comandos con sus atajos de fábrica y los que se cambiaron a mano. El de cada shell va después del primero.
+pub fn catalog(shells: [Shell], mac: bool, custom: [Bind]) -> Vec<Command> {
+    let out: Vec<Command> = []
+    for (action, title, win_keys, mac_keys) in CATALOG {
+        out.push(Command { action, title: title.clone(), keys: if mac { mac_keys.clone() } else { win_keys.clone() } })
+        if action is .NewVein { for s in shells { out.push(Command { action: .NewVeinIn(s), title: "New vein with {}", keys: "" }) } }
+    }
+    for i in 0..out.len() {
+        for b in custom { if b.action == out[i].action.id() { out[i].keys = b.keys.clone() } }
+    }
     out
 }
 
-priv fn letter(code: i32) -> u8 {
-    if code >= 65 && code <= 90 { return (code + 32).to_u8() }
-    if code > 32 && code < 127 { return code.to_u8() }
-    0
+/// Vuelve a armar los comandos, en el idioma y con los atajos de la configuración.
+pub fn App.load_commands(mut a: App) {
+    let kinds: Vec<Shell> = []
+    for s in a.shells { kinds.push(s.shell) }
+    let list = catalog(kinds.view_of(), a.mac, a.prefs.shortcuts.view_of())
+    for i in 0..list.len() {
+        list[i].title = if list[i].action is .NewVeinIn(s) { a.t1(list[i].title, s.label()) } else { a.t(list[i].title) }
+    }
+    a.commands = move list
 }
 
-/// Atajo de Vein para una tecla, o `.None` si la tecla es de la terminal.
-pub fn action_for(code: i32, shift: bool, alt: bool, ctrl: bool) -> Option<Action> {
-    let c = letter(code)
-    if ctrl && !alt {
-        if code == ui.engine.HOST_KEY_TAB { return .Some(if shift { .PrevVein } else { .NextVein }) }
-        if c == '+' || c == '=' { return .Some(.ZoomIn) }
-        if c == '-' || c == '_' { return .Some(.ZoomOut) }
-        if !shift {
-            if c == '0' { return .Some(.ZoomReset) }
-            if c >= '1' && c <= '9' { return .Some(.GoVein((c - '1').to_u64())) }
-            if c == 'v' { return .Some(.Paste) }
-            return .None
-        }
-        return match c {
-            't' => .Some(.NewVein),
-            'w' => .Some(.ClosePane),
-            'p' => .Some(.Palette),
-            'f' => .Some(.Find),
-            'b' => .Some(.Sidebar),
-            'u' => .Some(.Usage),
-            'k' => .Some(.Clear),
-            'c' => .Some(.Copy),
-            'v' => .Some(.Paste),
-            'r' => .Some(.RenameVein),
-            'd' => .Some(.SplitRight),
-            'e' => .Some(.SplitDown),
-            'o' => .Some(.OpenIn),
-            'h' => .Some(.Closed),
-            _ => .None,
-        }
-    }
-    if alt && !ctrl {
-        if shift {
-            if c == '+' || c == '=' || c == '*' { return .Some(.SplitRight) }
-            if c == '-' || c == '_' { return .Some(.SplitDown) }
-            return .None
-        }
-        if code == ui.engine.HOST_KEY_LEFT { return .Some(.Focus(.Left)) }
-        if code == ui.engine.HOST_KEY_RIGHT { return .Some(.Focus(.Right)) }
-        if code == ui.engine.HOST_KEY_UP { return .Some(.Focus(.Up)) }
-        if code == ui.engine.HOST_KEY_DOWN { return .Some(.Focus(.Down)) }
-    }
+/// Teclas con nombre propio.
+priv const NAMED: [(i32, str); 14] = [
+    (ui.engine.HOST_KEY_TAB, "Tab"), (ui.engine.HOST_KEY_ENTER, "Enter"), (ui.engine.HOST_KEY_SPACE, "Space"),
+    (ui.engine.HOST_KEY_LEFT, "←"), (ui.engine.HOST_KEY_RIGHT, "→"), (ui.engine.HOST_KEY_UP, "↑"), (ui.engine.HOST_KEY_DOWN, "↓"),
+    (ui.engine.HOST_KEY_INSERT, "Insert"), (ui.engine.HOST_KEY_DELETE, "Delete"), (ui.engine.HOST_KEY_HOME, "Home"), (ui.engine.HOST_KEY_END, "End"),
+    (ui.engine.HOST_KEY_PAGE_UP, "PageUp"), (ui.engine.HOST_KEY_PAGE_DOWN, "PageDown"), (ui.engine.HOST_KEY_BACKSPACE, "Backspace"),
+]
+
+priv fn key_name(code: i32, mac: bool) -> str {
+    if mac && code == ui.engine.HOST_KEY_TAB { return "⇥" }
+    for (k, name) in NAMED { if k == code { return name.clone() } }
+    if code >= ui.engine.HOST_KEY_F1 && code <= ui.engine.HOST_KEY_F12 { return "F${code - ui.engine.HOST_KEY_F1 + 1}" }
+    if code <= 32 || code >= 127 { return "" }
+    // Según el teclado, el más sale de la tecla del igual o de la del asterisco.
+    if code == '=' || code == '*' { return "+" }
+    if code == '_' { return "-" }
+    std.text.from_scalar(code.to_u32()).upper()
+}
+
+/// Cómo se escribe una combinación. Vacío si no sirve de atajo porque es de la terminal.
+pub fn combo(mac: bool, code: i32, shift: bool, alt: bool, ctrl: bool, cmd: bool) -> str {
+    let key = key_name(code, mac)
+    let named_f = code >= ui.engine.HOST_KEY_F1 && code <= ui.engine.HOST_KEY_F12
+    if key.is_empty() || cmd && !mac || !(ctrl || alt || cmd || named_f) { return "" }
+    // Ctrl y más es lo mismo con Mayúsculas o sin ella.
+    let shown = shift && !((key == "+" || key == "-") && !alt)
+    if mac { return "${if ctrl { "⌃" } else { "" }}${if alt { "⌥" } else { "" }}${if shown { "⇧" } else { "" }}${if cmd { "⌘" } else { "" }}$key" }
+    "${if ctrl { "Ctrl+" } else { "" }}${if alt { "Alt+" } else { "" }}${if shown { "Shift+" } else { "" }}$key"
+}
+
+/// Otras teclas para lo mismo. Valen mientras nadie use la combinación.
+priv const ALSO: [(str, Action); 3] = [("Ctrl+Shift+D", .SplitRight), ("Ctrl+Shift+E", .SplitDown), ("Ctrl+Shift+V", .Paste)]
+
+/// Acción de una combinación, o `.None` si la tecla es de la terminal.
+pub fn action_for(list: [Command], mac: bool, keys: str) -> Option<Action> {
+    if keys.is_empty() { return .None }
+    for c in list { if c.keys == keys { return .Some(c.action) } }
+    let digit = std.text.replace(keys, if mac { "⌘" } else { "Ctrl+" }, "")
+    if digit.len() == 1 && digit != keys && digit.byte(0) >= '1' && digit.byte(0) <= '9' { return .Some(.GoVein((digit.byte(0) - '1').to_u64())) }
+    if !mac { for (k, action) in ALSO { if k == keys { return .Some(action) } } }
     .None
 }
 
-/// Lo mismo en macOS, donde los atajos de ventana van con Cmd y Ctrl queda para la terminal.
-pub fn mac_action_for(code: i32, shift: bool, alt: bool, ctrl: bool, cmd: bool) -> Option<Action> {
-    if ctrl && !cmd && code == ui.engine.HOST_KEY_TAB { return .Some(if shift { .PrevVein } else { .NextVein }) }
-    if !cmd || ctrl { return .None }
-    if alt {
-        if code == ui.engine.HOST_KEY_LEFT { return .Some(.Focus(.Left)) }
-        if code == ui.engine.HOST_KEY_RIGHT { return .Some(.Focus(.Right)) }
-        if code == ui.engine.HOST_KEY_UP { return .Some(.Focus(.Up)) }
-        if code == ui.engine.HOST_KEY_DOWN { return .Some(.Focus(.Down)) }
-        return .None
-    }
-    let c = letter(code)
-    if c == '+' || c == '=' { return .Some(.ZoomIn) }
-    if c == '-' || c == '_' { return .Some(.ZoomOut) }
-    if shift { return match c { 'p' => .Some(.Palette), 'd' => .Some(.SplitDown), 'r' => .Some(.RenameVein), 'w' => .Some(.CloseVein), 'h' => .Some(.Closed), _ => .None } }
-    if c == '0' { return .Some(.ZoomReset) }
-    if c >= '1' && c <= '9' { return .Some(.GoVein((c - '1').to_u64())) }
-    match c {
-        't' => .Some(.NewVein), 'w' => .Some(.ClosePane), 'd' => .Some(.SplitRight), 'f' => .Some(.Find),
-        'b' => .Some(.Sidebar), 'u' => .Some(.Usage), 'k' => .Some(.Clear), 'c' => .Some(.Copy),
-        'v' => .Some(.Paste), 'o' => .Some(.OpenIn), 'q' => .Some(.Quit), _ => .None,
-    }
-}
-
-priv fn mac_keys(action: Action) -> str {
-    match action {
-        .NewVein => "⌘T", .OpenIn => "⌘O", .Closed => "⇧⌘H", .SplitRight => "⌘D", .SplitDown => "⇧⌘D", .Find => "⌘F", .Usage => "⌘U", .Sidebar => "⌘B",
-        .RenameVein => "⇧⌘R", .Clear => "⌘K", .Copy => "⌘C", .Paste => "⌘V", .NextVein => "⌃⇥", .PrevVein => "⌃⇧⇥",
-        .Focus(.Left) => "⌥⌘←", .Focus(.Right) => "⌥⌘→", .Focus(.Up) => "⌥⌘↑", .Focus(.Down) => "⌥⌘↓",
-        .ZoomIn => "⌘+", .ZoomOut => "⌘-", .ZoomReset => "⌘0", .ClosePane => "⌘W", .CloseVein => "⇧⌘W",
-        .Palette => "⇧⌘P", .Quit => "⌘Q", _ => "",
-    }
-}
-
-/// Cambia los atajos que se muestran por los de macOS.
-pub fn use_mac_keys(mut list: Vec<Command>) {
-    for i in 0..list.len() { list[i].keys = mac_keys(list[i].action).clone() }
+/// Cambia el atajo de un comando y se lo saca a quien lo tuviera.
+pub fn rebind(mut p: Prefs, list: [Command], at: u64, keys: str) {
+    for i in 0..list.len { if i != at && !keys.is_empty() && list[i].keys == keys { p.set_keys(list[i].action.id(), "") } }
+    p.set_keys(list[at].action.id(), keys)
 }
 
 /// Minúsculas y sin tildes, para que "tamano" encuentre "Tamaño".
