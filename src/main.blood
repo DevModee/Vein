@@ -270,7 +270,8 @@ priv fn loop_until_quit(mut a: App, mut r: Rig, session: str) needs { Sys } {
         let wait: u64 = if reading && !(a.usage.phase is .Done) { 0 } else if want { 1 } else if quiet < 200_000_000 { 1 } else if a.focused { 8 } else { 25 }
         let n: u64 = {
             let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut evs, 0, EVENTS)
-            r.sh.poll(wait, mut into)
+            // Así también se redibuja mientras se arrastra el borde de la ventana.
+            r.sh.poll_window(wait, mut into, mut r.scene, ui.OutlineText {}, false)
         }
         a.now = std.sys.Clock.now()
         for i in 0..n {
