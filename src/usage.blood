@@ -17,6 +17,9 @@ pub struct Tally {
     pub turns: u64 = 0,
 }
 
+/// Toda la entrada, con lo que salió de la caché.
+pub fn Tally.input(t: Tally) -> u64 { t.fresh + t.cached }
+
 /// Lo que cuenta como trabajo nuevo: entrada sin caché más salida.
 pub fn Tally.work(t: Tally) -> u64 { t.fresh + t.out }
 
@@ -320,16 +323,27 @@ priv fn Usage.saved(u: Usage) -> SavedUsage {
     SavedUsage { version: 1, files: move files, models: u.models.clone(), keys: move keys, vals: move vals, ids: u.ids.keys() }
 }
 
+pub struct ModelRow { pub name: str, pub codex: bool, pub t: Tally }
+
 /// Resumen de un período, listo para dibujar.
 pub struct Summary {
     pub total: Tally,
+    /// Lo mismo para el período anterior de igual largo. Vacío si se ve todo.
+    pub before: Tally,
     pub first_day: u64,
     /// Días que junta cada barra.
     pub span: u64,
-    /// Trabajo por barra: Claude y Codex.
-    pub bars: Vec<(u64, u64)>,
+    pub bars: Vec<Tally>,
+    /// Horas con actividad por barra, en total y del período anterior.
+    pub hours: Vec<u64>,
+    pub hours_all: u64,
+    pub hours_before: u64,
+    pub active_days: u64,
+    pub days: u64,
     pub heat: [u64; 168],
-    pub models: Vec<(str, bool, u64)>,
+    pub models: Vec<ModelRow>,
+    pub claude: Tally,
+    pub codex: Tally,
 }
 
 pub fn Usage.summary(u: Usage, today: u64, days: u64) -> Summary {
@@ -340,27 +354,52 @@ pub fn Usage.summary(u: Usage, today: u64, days: u64) -> Summary {
     let count = today + 1 - first
     let span = (count + 89) / 90
     let n = (count + span - 1) / span
-    let out = Summary { total: Tally {}, first_day: first, span, bars: [], heat: [0; 168], models: [] }
-    for _ in 0..n { out.bars.push((0, 0)) }
+    let out = Summary {
+        total: Tally {}, before: Tally {}, first_day: first, span, bars: [], hours: [], hours_all: 0, hours_before: 0,
+        active_days: 0, days: count, heat: [0; 168], models: [], claude: Tally {}, codex: Tally {},
+    }
+    for _ in 0..n { out.bars.push(Tally {}); out.hours.push(0) }
+    // Horas y días ya contados: la clave es el día por 32 más la hora, o 31 para el día entero.
+    let seen: Map<u64, bool> = Map.new()
     for k in keys {
         let day = key_day(k)
-        if day < first || day > today { continue }
         let t = u.rows.lookup(k) ?? Tally {}
+        let slot = day * 32 + key_hour(k)
+        if day < first {
+            if days > 0 && day + days >= first {
+                out.before = out.before.plus(t)
+                if !seen.contains(slot) { seen.insert(slot, true); out.hours_before += 1 }
+            }
+            continue
+        }
+        if day > today { continue }
         out.total = out.total.plus(t)
         let b = (day - first) / span
-        let (x, y) = out.bars[b]
-        out.bars[b] = if key_codex(k) { (x, y + t.work()) } else { (x + t.work(), y) }
+        out.bars[b] = out.bars[b].plus(t)
+        if !seen.contains(slot) { seen.insert(slot, true); out.hours[b] += 1; out.hours_all += 1 }
+        if !seen.contains(day * 32 + 31) { seen.insert(day * 32 + 31, true); out.active_days += 1 }
+        if key_codex(k) { out.codex = out.codex.plus(t) } else { out.claude = out.claude.plus(t) }
         let h = weekday(day) * 24 + key_hour(k)
         if h < 168 { out.heat[h] += t.work() }
         let name: str = if key_model(k) < u.models.len() { u.models[key_model(k)].clone() } else { "?" }
         let hit = false
         for i in 0..out.models.len() {
-            if out.models[i].0 == name { out.models[i].2 += t.work(); hit = true; break }
+            if out.models[i].name == name { out.models[i].t = out.models[i].t.plus(t); hit = true; break }
         }
-        if !hit { out.models.push((move name, key_codex(k), t.work())) }
+        if !hit { out.models.push(ModelRow { name: move name, codex: key_codex(k), t }) }
     }
-    out.models.sort_by_key(|m: (str, bool, u64)| -> u64 { std.u64.MAX - m.2 })
+    out.models.sort_by_key(|m: ModelRow| -> u64 { std.u64.MAX - m.t.input() - m.t.out })
     out
+}
+
+/// Cambio contra el período anterior, "+37 %". Vacío si no hay con qué comparar.
+pub fn change(now: u64, before: u64) -> str {
+    if before == 0 { return "" }
+    if now >= before {
+        let p = (now - before) * 100 / before
+        return if p > 999 { "+999 %" } else { "+$p %" }
+    }
+    "-${(before - now) * 100 / before} %"
 }
 
 /// "950", "12,4 k", "3,1 M", "10,3 mil M".

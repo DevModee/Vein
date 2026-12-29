@@ -16,9 +16,11 @@ test "claude: cuenta cada mensaje una vez y separa la caché" {
     u.claude_line(b"{\"type\":\"user\",\"message\":{\"usage\":{\"input_tokens\":99}}}")
     let s = u.summary(day_number(2026, 12, 22).to_u64(), 7)
     assert s.total == Tally { fresh: 15, cached: 100, out: 7, turns: 1 }
-    assert s.models[0].0 == "claude-x"
+    assert s.models[0].name == "claude-x"
     assert s.bars.len() == 7
-    assert s.bars[6] == (22, 0)
+    assert s.bars[6].work() == 22 && s.bars[6].input() == 115
+    assert s.hours_all == 1 && s.active_days == 1 && s.claude == s.total
+    assert u.summary(day_number(2026, 12, 29).to_u64(), 7).before == s.total
     assert s.heat[1 * 24 + 21] == 22
 }
 
@@ -32,7 +34,7 @@ test "codex: usa el último incremento e ignora repetidos" {
     u.codex_line(line, mut model, mut total)
     let s = u.summary(day_number(2026, 12, 23).to_u64(), 0)
     assert s.total == Tally { fresh: 10, cached: 20, out: 4, turns: 1 }
-    assert s.models[0].0 == "gpt-x" && s.models[0].1
+    assert s.models[0].name == "gpt-x" && s.models[0].codex
     assert s.bars.len() == 2
 }
 
@@ -42,4 +44,11 @@ test "números cortos" {
     assert compact(3_100_000) == "3,1 M"
     assert compact(10_287_941_131) == "10,3 mil M"
     assert compact(160_018_605) == "160 M"
+}
+
+test "cambio contra el período anterior" {
+    assert change(150, 100) == "+50 %"
+    assert change(50, 100) == "-50 %"
+    assert change(50, 0) == ""
+    assert change(5_000, 100) == "+999 %"
 }
