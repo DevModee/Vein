@@ -26,6 +26,11 @@ priv fn home_dir() -> str needs { std.sys.Env } {
 /// Carpeta propia de Vein según la costumbre de cada sistema.
 pub fn data_dir(home: str) -> str needs { std.sys.Env } {
     if std.sys.Env.var("VEIN_DATA") is .Some(d) && !d.is_empty() { return d.clone() }
+    app_dir(home)
+}
+
+/// Donde el instalador deja las letras; no cambia aunque los datos estén en otro lado.
+priv fn app_dir(home: str) -> str needs { std.sys.Env } {
     match std.os.target() {
         .Windows => "${std.sys.Env.var("LOCALAPPDATA") ?? home.clone()}\\Vein",
         .MacOs => "$home/Library/Application Support/Vein",
@@ -33,8 +38,8 @@ pub fn data_dir(home: str) -> str needs { std.sys.Env } {
     }
 }
 
-/// Barra de título del mismo negro que la ventana. Solo existe en Windows 11.
-priv fn black_caption() needs { Win32 } {
+/// Busca la ventana de Vein y le saca el borde. Cero fuera de Windows.
+priv fn own_window() -> u64 needs { Win32 } {
     if std.os.target() is .Windows {
         let class: [u16; 18] = [66, 108, 111, 111, 100, 85, 105, 87, 105, 110, 100, 111, 119, 67, 108, 97, 115, 115]
         let name: Vec<u16> = []
@@ -44,19 +49,37 @@ priv fn black_caption() needs { Win32 } {
         let at: u64 = 0
         for _ in 0..64 {
             at = Win32.find_window(0, at, name.view_of(), 0)
-            if at == 0 { return }
+            if at == 0 { return 0 }
             let pid: u32 = 0
             let _ = Win32.window_process(at, mut pid)
             if pid != mine { continue }
-            let black: u32 = 0
-            let edge: u32 = 0x1B1D21
-            let ink: u32 = 0x909AA3
-            let _ = Win32.set_attribute(at, 35u32, mut black, 4u32)
-            let _ = Win32.set_attribute(at, 34u32, mut edge, 4u32)
-            let _ = Win32.set_attribute(at, 36u32, mut ink, 4u32)
-            return
+            let none: u32 = 0xFFFFFFFE
+            let _ = Win32.set_attribute(at, 34u32, mut none, 4u32)
+            return at
         }
     }
+    0
+}
+
+/// Le avisa a Windows qué partes de la barra son botones y cuáles mueven la ventana.
+priv fn sync_bar(a: App, mut r: Rig) needs { Win32 } {
+    if std.os.target() is .Windows {
+        if r.hwnd == 0 { return }
+        let flat: Vec<f32> = []
+        // Con un cuadro abierto, toda la barra es de Vein: un clic lo cierra. La vista de uso la deja para mover.
+        if a.overlay is .Usage {} else if a.overlay.shown() { flat.append_move([0.0, 0.0, a.win_w, TOP_H]) } else {
+            for b in a.top_bar(.Windows).buttons() { flat.append_move([b.x, b.y, b.w, b.h]) }
+        }
+        if flat == r.bar { return }
+        let _ = Win32.set_titlebar(r.hwnd, TOP_H, 0u32, flat.view_of(), (flat.len() / 4).to_u32())
+        r.bar = move flat
+    }
+}
+
+/// Píxeles por punto. Fuera de Windows se dibuja al doble y la pantalla lo achica.
+priv fn pixel_scale(hwnd: u64) -> f32 needs { Win32 } {
+    if std.os.target() is .Windows { if hwnd != 0 { return std.f32.max(1.0, Win32.window_dpi(hwnd).to_f32() / 96.0) } }
+    2.0
 }
 
 /// Si quien abrió Vein ignoraba Ctrl+C, las shells lo heredarían y no se podría cortar nada.
@@ -66,26 +89,8 @@ priv fn allow_ctrl_c() needs { Win32 } {
 
 priv fn restore(mut a: App, mut r: Rig, s: Saved) needs { Sys } {
     a.sidebar = s.sidebar
-    for v in s.veins {
-        let .Some(tree) = load_tree(v, s.panes.view_of()) else { continue }
-        // Los números de panel del archivo se cambian por nuevos.
-        let focus: u64 = 0
-        for i in 0..tree.nodes.len() {
-            let .Leaf(old) = tree.nodes[i] else { continue }
-            for p in s.panes {
-                if p.id != old { continue }
-                let want = shell_from_tag(p.shell) ?? a.shells[0].shell
-                let have = false
-                for x in a.shells { if x.shell == want { have = true } }
-                let id = r.fresh_id()
-                spawn_pane(mut a, mut r, id, if have { want } else { a.shells[0].shell }, p.cwd, a.body())
-                if old == v.focus { focus = id }
-                tree.nodes[i] = .Leaf(id)
-                break
-            }
-        }
-        a.veins.push(Vein { id: r.fresh_id(), name: v.name.clone(), tree: move tree, focus })
-    }
+    a.closed = s.closed.clone()
+    for v in s.veins { let _ = open_saved(mut a, mut r, v, s.panes.view_of()) }
     if a.veins.len() > 0 { go_vein(mut a, mut r, if s.active < a.veins.len() { s.active } else { 0 }) }
 }
 
@@ -141,17 +146,17 @@ priv fn start(args: [str]) -> u8 needs { Sys, Win32, std.sys.FsSys } {
 }
 
 /// Abre la ventana y la atiende hasta que se cierra. Con `session` vacío no restaura ni guarda.
-priv fn open_app(home: str, data: str, folder: Option<str>, session: str, can_write: bool) -> u8 needs { Sys, Win32 } {
+priv fn open_app(home: str, data: str, folder: Option<str>, session: str, can_write: bool) -> u8 needs { Sys, Win32, std.sys.FsSys } {
     // Las ventanas sin sesión igual toman el tamaño y la letra de la última.
     let saved = load(std.path.join(data, "sesion.json"))
     let (w, h, font): (f32, f32, f32) = if saved is .Some(s) {
         (clamp(s.width, 480.0, 4000.0), clamp(s.height, 320.0, 3000.0), clamp(s.font, FONT_MIN, FONT_MAX))
     } else { (1180.0, 740.0, FONT_DEFAULT) }
 
-    let sh = ui.Window.open(w, h, "Vein", ui.tokens.Theme.Dark, .Standard { start_hidden: true, min_w_pt: 420.0, min_h_pt: 260.0 })
+    let sh = ui.Window.open(w, h, "Vein", ui.tokens.Theme.Dark, .Standard { start_hidden: true, unified_toolbar: true, min_w_pt: 420.0, min_h_pt: 260.0 })
     if !sh.is_open() { return 1 }
-    black_caption()
-    let faces = bind_faces(mut sh)
+    let hwnd = own_window()
+    let faces = bind_faces(mut sh, font_dir(app_dir(home)))
     let mac = std.os.target() is .MacOs
     let shells = detect_shells()
     let kinds: Vec<Shell> = []
@@ -161,17 +166,17 @@ priv fn open_app(home: str, data: str, folder: Option<str>, session: str, can_wr
     let metrics = measure(sh, faces, font)
     let a = App {
         veins: [], active: 0, panes: [], shells: move shells, commands: move commands, home: home.clone(), mac,
-        win_w: w, win_h: h, focused: true, sidebar: true, overlay: .None, query: "", picked: 0, hits: [],
+        win_w: w, win_h: h, focused: true, sidebar: true, filter: .All, agents: detect_agents(), logos: [], logo_px: 0, closed: [], dirs: [], dirs_for: "", overlay: .None, query: "", picked: 0, hits: [],
         find: .None, usage: Usage {}, range: 1, today: 0, font, metrics, faces, now: std.sys.Clock.now(),
         toast: "", toast_until: 0, pending: [], dirty: true,
     }
     let scene = ui.Scene.open<Msg>(1024, w, h)
-    scene.prefer(.Instant)
+    scene.prefer(.Full)
     let hooks: str = if std.os.target() is .Windows { "" } else { (try write_hooks(data, a.home)).ok() ?? "" }
     let r = Rig {
         sh: move sh, scene: move scene, links: [], rx: std.bytes.Bytes.with_capacity(65536), keys: ui.terminal.InputTracker.new(),
         hooks, data: data.clone(), wslenv: (std.sys.Env.var("WSLENV") ?? "").clone(), next_id: 0, px: -1.0, py: -1.0, grab: .None, drag: .None,
-        last_io: 0, ime: .None, title: "", quit: false,
+        last_io: 0, ime: .None, title: "", hwnd, bar: [], quit: false,
     }
     if folder is .Some(dir) {
         new_vein(mut a, mut r, a.shells[0].shell, dir)
@@ -194,7 +199,7 @@ priv fn spinning(a: App) -> bool {
     false
 }
 
-priv fn loop_until_quit(mut a: App, mut r: Rig, session: str) needs { Sys } {
+priv fn loop_until_quit(mut a: App, mut r: Rig, session: str) needs { Sys, Win32 } {
     let last_draw: u64 = 0
     let last_save: u64 = 0
     let stored: str = ""
@@ -215,9 +220,10 @@ priv fn loop_until_quit(mut a: App, mut r: Rig, session: str) needs { Sys } {
             a.panes[i].state.tick(a.now, mut acts)
             if acts.len() > 0 { apply(mut a, mut r, id, move acts) }
         }
+        list_dirs(mut a)
         if a.overlay is .Usage { reading = read_usage(mut a, index, reading) } else { reading = false }
         let visible: Vec<u64> = if a.active < a.veins.len() { a.veins[a.active].tree.leaves() } else { [] }
-        let want = a.dirty || frames < WARMUP_FRAMES || r.sh.has_pending_submit()
+        let want = a.dirty || frames < WARMUP_FRAMES || r.scene.wants_frame_now() || r.sh.has_pending_submit()
         for id in visible {
             if a.pane_ix(id) is .Some(i) {
                 let s = a.panes[i].state
@@ -234,6 +240,7 @@ priv fn loop_until_quit(mut a: App, mut r: Rig, session: str) needs { Sys } {
             if !a.toast.is_empty() && a.now >= a.toast_until { a.toast = ""; want = true }
         }
         if want && since >= FRAME_NS {
+            sync_logos(mut r.sh, mut a.logos, mut a.logo_px, pixel_scale(r.hwnd))
             for id in visible {
                 if a.pane_ix(id) is .Some(i) {
                     if a.panes[i].state.has_pending_snapshot() { a.panes[i].state.flush_snapshot() }
@@ -254,6 +261,7 @@ priv fn loop_until_quit(mut a: App, mut r: Rig, session: str) needs { Sys } {
             frames += 1
             if !shown { r.sh.set_visible(true); shown = true }
             sync_title(a, mut r)
+            sync_bar(a, mut r)
             sync_ime(a, mut r)
             let _ = r.sh.flush_a11y()
             want = false
