@@ -1,0 +1,9 @@
+/// Panel de uso de agentes.
+namespace vein
+
+pub fn draw_usage(a: App, mut v: ui.View<Msg>) {
+    panel(mut v, std.f32.min(760.0, a.win_w - 32.0), 60.0) { mut v =>
+        let t = txt(mut v, C_TEXT, 15.0, ui.FACE_SEMIBOLD)
+        v.text("h", "Uso de agentes", t)
+    }
+}

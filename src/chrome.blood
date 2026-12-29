@@ -1,0 +1,504 @@
+/// Dibujo de la ventana: barra de venas, pestañas, paneles, barra de estado y superposiciones.
+namespace vein
+
+priv const ROW_H: f32 = 50.0
+priv const LIST_ROW_H: f32 = 34.0
+priv const LIST_MAX: u64 = 10
+
+pub fn draw(a: App, mut v: ui.View<Msg>) {
+    let root = v.style(ui.Style { bg: .Some(ink(C_BG)), color: .Some(ink(C_TEXT)), font: ui.Font.sized(FONT_UI, ui.FACE_REGULAR) })
+    v.stack("root", ui.Box { style: root, w: .Fill, h: .Fill }) { mut v =>
+        v.row("frame", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            if a.sidebar_shown() { draw_sidebar(a, mut v) }
+            v.col("main", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                draw_tabs(a, mut v)
+                draw_body(a, mut v)
+                draw_status(a, mut v)
+            }
+        }
+        draw_find(a, mut v)
+        draw_toast(a, mut v)
+        match a.overlay {
+            .None => {}
+            .Palette => draw_palette(a, mut v),
+            .Usage => draw_usage(a, mut v),
+            .Rename(_) => draw_rename(a, mut v),
+            .Paste { text, lines } => draw_confirm(a, mut v, "¿Pegar $lines líneas?",
+                "Esta shell ejecuta cada línea al recibirla.", preview(text), "Pegar"),
+            .ClosePane { running, .. } => draw_confirm(a, mut v, "¿Cerrar el panel?", "Todavía está corriendo:", running, "Cerrar"),
+            .CloseVein { running, .. } => draw_confirm(a, mut v, "¿Cerrar la vena?", "Todavía está corriendo:", running, "Cerrar"),
+            .Quit(n) => draw_confirm(a, mut v, "¿Salir de Vein?",
+                if n == 1 { "Hay una vena trabajando y se va a cortar." } else { "Hay $n venas trabajando y se van a cortar." }, "", "Salir"),
+        }
+    }
+}
+
+priv fn preview(text: str) -> str {
+    let out: str = ""
+    let n: u64 = 0
+    for line in text.split("\n") {
+        if n == 6 { out.push("…"); break }
+        if n > 0 { out.push("\n") }
+        out.push(ui.tokens.fit(line.trim_end(), 56, .Left))
+        n += 1
+    }
+    out
+}
+
+/// Corta el texto con puntos suspensivos para que entre en `w` puntos.
+pub fn clip(mut v: ui.View<Msg>, text: str, font: ui.Font, w: f32) -> str {
+    if v.measure_text(text, font) <= w { return text.clone() }
+    let lo: u64 = 0
+    let hi = text.len()
+    while lo < hi {
+        let mid = (lo + hi + 1) / 2
+        let at = mid
+        while at > 0 && !text.is_char_boundary(at) { at -= 1 }
+        if v.measure_text("${text[0..at].trim_end()}…", font) <= w { lo = mid } else { hi = mid - 1 }
+    }
+    while lo > 0 && !text.is_char_boundary(lo) { lo -= 1 }
+    "${text[0..lo].trim_end()}…"
+}
+
+pub fn txt(mut v: ui.View<Msg>, color: u32, size: f32, face: u8) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(ink(color)), font: ui.Font.sized(size, face) })
+}
+
+priv fn pt(x: f32, y: f32, k: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x * k, y * k) }
+
+/// Marca de Vein: el trazo claro y la vena roja.
+priv fn draw_mark(mut v: ui.View<Msg>, size: f32) {
+    let k = size / 16.0
+    v.canvas("mark", ui.Size { w: size, h: size }) { mut c, _ =>
+        c.tri_solid(pt(3.0, 3.0, k), pt(6.0, 3.0, k), pt(10.0, 13.0, k), ink(C_TEXT), 0u32)
+        c.tri_solid(pt(3.0, 3.0, k), pt(10.0, 13.0, k), pt(7.0, 13.0, k), ink(C_TEXT), 0u32)
+        c.tri_solid(pt(11.0, 3.0, k), pt(14.0, 3.0, k), pt(10.7, 11.25, k), ink(C_RED), 0u32)
+        c.tri_solid(pt(11.0, 3.0, k), pt(10.7, 11.25, k), pt(9.0, 7.5, k), ink(C_RED), 0u32)
+    }
+    v.decorative()
+}
+
+/// Estado: anillo que gira si trabaja, punto rojo si espera, punto gris si está quieta.
+priv fn draw_dot(a: App, mut v: ui.View<Msg>, p: Pulse) {
+    let turn = ((a.now / 1_000_000) % 1200).to_f32() / 1200.0 * 6.2832
+    v.canvas("dot", ui.Size { w: 10.0, h: 10.0 }) { mut c, _ =>
+        let mid = ui.canvas.Pt.new(5.0, 5.0)
+        match p {
+            .Working => {
+                c.arc(mid, 3.6, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 1.4, ink: ink(0x4A2022) })
+                c.arc(mid, 3.6, turn, turn + 1.9, ui.canvas.StrokeStyle { width: 1.6, ink: ink(C_RED_TEXT) })
+            }
+            .Waiting => c.arc(mid, 1.9, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 3.8, ink: ink(0xC9474C) }),
+            .Idle => c.arc(mid, 1.2, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 2.4, ink: ink(0x5A524B) }),
+            .Ended => c.arc(mid, 2.6, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 1.2, ink: ink(0x5A524B) }),
+        }
+    }
+    v.decorative()
+}
+
+@derive(Copy, Eq)
+priv enum Glyph { SplitRight, SplitDown, Sidebar }
+
+priv fn glyph_button(mut v: ui.View<Msg>, key: str, g: Glyph, label: str, action: Action) {
+    let st = v.style(ui.Style { radius: 5.0, hover_bg: .Some(ink(C_SELECTED)), pressed_bg: .Some(ink(C_LINE)) })
+    v.row(key, ui.Box { style: st, w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 26.0 }, align: .Center, justify: .Center }) { mut v =>
+        v.canvas("g", ui.Size { w: 14.0, h: 14.0 }) { mut c, _ =>
+            let s = ui.canvas.StrokeStyle { width: 1.2, ink: ink(C_MUTED) }
+            c.line(pt(1.0, 2.0, 1.0), pt(13.0, 2.0, 1.0), s)
+            c.line(pt(13.0, 2.0, 1.0), pt(13.0, 12.0, 1.0), s)
+            c.line(pt(13.0, 12.0, 1.0), pt(1.0, 12.0, 1.0), s)
+            c.line(pt(1.0, 12.0, 1.0), pt(1.0, 2.0, 1.0), s)
+            match g {
+                .SplitRight => c.line(pt(7.0, 2.0, 1.0), pt(7.0, 12.0, 1.0), s),
+                .SplitDown => c.line(pt(1.0, 7.0, 1.0), pt(13.0, 7.0, 1.0), s),
+                .Sidebar => c.line(pt(5.0, 2.0, 1.0), pt(5.0, 12.0, 1.0), s),
+            }
+        }
+        v.decorative()
+    }
+    v.on_click(.Do(action))
+    v.describe(0u8, label)
+}
+
+pub fn icon_button(mut v: ui.View<Msg>, key: str, icon: str, label: str, msg: Msg) {
+    let st = v.style(ui.Style {
+        radius: 5.0, color: .Some(ink(C_MUTED)), hover_color: .Some(ink(C_TEXT)),
+        hover_bg: .Some(ink(C_SELECTED)), pressed_bg: .Some(ink(C_LINE)),
+    })
+    v.row(key, ui.Box { style: st, w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 26.0 }, align: .Center, justify: .Center }) { mut v =>
+        symbol(mut v, icon, 11.0, C_MUTED)
+    }
+    v.on_click(msg)
+    v.describe(0u8, label)
+}
+
+pub fn symbol(mut v: ui.View<Msg>, name: str, size: f32, color: u32) {
+    v.system_symbol("i", name, size + 5.0, size, 0u8, .Color { color: ink(color) })
+    v.decorative()
+}
+
+pub fn line_h(mut v: ui.View<Msg>, key: str) {
+    let st = v.style(ui.Style { bg: .Some(ink(C_LINE)) })
+    v.rect(key, ui.Box { style: st, w: .Fill, h: .Fixed { pt: 1.0 } })
+}
+
+priv fn draw_sidebar(a: App, mut v: ui.View<Msg>) {
+    v.row("side", ui.Box { w: .Fixed { pt: SIDEBAR_W }, h: .Fill }) { mut v =>
+        v.col("side_in", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.row("side_top", ui.Box { w: .Fill, h: .Fixed { pt: TABS_H }, align: .Center, gap: 7.0, pad: ui.Insets { left: 14.0, right: 6.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+                draw_mark(mut v, 16.0)
+                let brand = txt(mut v, C_TEXT, 14.0, ui.FACE_SEMIBOLD)
+                v.text("brand", "vein", brand)
+                v.space()
+                icon_button(mut v, "new", "plus", "Nueva vena", .Do(.NewVein))
+            }
+            v.scroll("side_list", ui.Box { w: .Fill, h: .Fill, gap: 2.0, pad: ui.Insets.xy(8.0, 4.0) }) { mut v =>
+                for i in 0..a.veins.len() { draw_vein_row(a, mut v, i) }
+            }
+            line_h(mut v, "side_sep")
+            v.col("side_foot", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(8.0, 6.0) }) { mut v =>
+                draw_foot(a, mut v, "f_usage", "chart.bar", "Uso de agentes", .Usage)
+                draw_foot(a, mut v, "f_pal", "magnifyingglass", "Comandos", .Palette)
+            }
+        }
+        let st = v.style(ui.Style { bg: .Some(ink(C_LINE)) })
+        v.rect("side_edge", ui.Box { style: st, w: .Fixed { pt: 1.0 }, h: .Fill })
+    }
+}
+
+priv fn draw_foot(a: App, mut v: ui.View<Msg>, key: str, icon: str, label: str, action: Action) {
+    let st = v.style(ui.Style { radius: 6.0, hover_bg: .Some(ink(C_HOVER)), pressed_bg: .Some(ink(C_SELECTED)) })
+    v.row(key, ui.Box { style: st, w: .Fill, h: .Fixed { pt: 30.0 }, align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+        symbol(mut v, icon, 11.5, C_MUTED)
+        let t = txt(mut v, C_MUTED, FONT_UI, ui.FACE_REGULAR)
+        v.text("t", label, t)
+        v.space()
+        let k = txt(mut v, C_FAINT, FONT_SMALL, ui.FACE_REGULAR)
+        v.text("k", keys_of(a, action), k)
+    }
+    v.on_click(.Do(action))
+    v.describe(0u8, label)
+}
+
+priv fn keys_of(a: App, action: Action) -> str {
+    if action is .Palette { return if a.mac { "⇧⌘P" } else { "Ctrl+Shift+P" } }
+    for c in a.commands { if c.action == action { return c.keys.clone() } }
+    ""
+}
+
+priv fn draw_vein_row(a: App, mut v: ui.View<Msg>, i: u64) {
+    let vein = a.veins[i]
+    let on = i == a.active
+    let st = v.style(ui.Style {
+        radius: 6.0, bg: if on { .Some(ink(C_SELECTED)) } else { .None },
+        hover_bg: .Some(ink(if on { C_SELECTED } else { C_HOVER })), clip_children: true,
+    })
+    let id = v.id_at("vr", vein.id)
+    let hover = v.hover_within(id)
+    v.row_at("vr", vein.id, ui.Box { style: st, w: .Fill, h: .Fixed { pt: ROW_H }, align: .Center }) { mut v =>
+        let bar = v.style(ui.Style { bg: if on { .Some(ink(C_RED)) } else { .None } })
+        v.rect("bar", ui.Box { style: bar, w: .Fixed { pt: 2.0 }, h: .Fixed { pt: 22.0 } })
+        v.spacer("s0", .Fixed { pt: 8.0 }, .Fixed { pt: 1.0 })
+        draw_dot(a, mut v, a.vein_pulse(vein))
+        v.spacer("s1", .Fixed { pt: 9.0 }, .Fixed { pt: 1.0 })
+        let (note, loud) = a.vein_note(vein)
+        let small = ui.Font.sized(FONT_SMALL, ui.FACE_REGULAR)
+        let note_w: f32 = if hover { 24.0 } else if note.is_empty() { 0.0 } else { v.measure_text(note, small) + 10.0 }
+        let room = SIDEBAR_W - 16.0 - 40.0 - note_w
+        v.col("mid", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
+            let f = ui.Font.sized(FONT_UI, if on { ui.FACE_MEDIUM } else { ui.FACE_REGULAR })
+            let t = txt(mut v, if on { C_TEXT } else { 0xCFC9C0 }, FONT_UI, if on { ui.FACE_MEDIUM } else { ui.FACE_REGULAR })
+            v.text("t", clip(mut v, a.vein_title(vein), f, room), t)
+            let d = txt(mut v, C_FAINT, FONT_SMALL, ui.FACE_REGULAR)
+            v.text("d", clip(mut v, a.vein_detail(vein), small, room), d)
+        }
+        if hover {
+            icon_button(mut v, "x", "xmark", "Cerrar vena", .Close(vein.id))
+        } else if !note.is_empty() {
+            let n = txt(mut v, if loud { C_RED_TEXT } else { C_MUTED }, FONT_SMALL, ui.FACE_REGULAR)
+            v.text("n", note, n)
+            v.spacer("s2", .Fixed { pt: 10.0 }, .Fixed { pt: 1.0 })
+        }
+    }
+    v.on_click(.Select(i))
+    v.describe(0u8, "${a.vein_title(vein)}, ${pulse_word(a.vein_pulse(vein))}")
+}
+
+priv fn draw_tabs(a: App, mut v: ui.View<Msg>) {
+    let n = a.veins.len()
+    let side: f32 = if a.sidebar_shown() { SIDEBAR_W } else { 0.0 }
+    let avail = std.f32.max(120.0, a.win_w - side - 160.0)
+    let w = std.f32.min(200.0, std.f32.max(96.0, avail / std.num.max(1, n).to_f32()))
+    let fits = std.num.max(1, std.f32.floor(avail / w + 0.01).to_u64())
+    let first: u64 = if a.active >= fits { a.active + 1 - fits } else { 0 }
+    v.row("tabs", ui.Box { w: .Fill, h: .Fixed { pt: TABS_H }, align: .Center }) { mut v =>
+        if !a.sidebar_shown() {
+            v.spacer("t0", .Fixed { pt: 6.0 }, .Fixed { pt: 1.0 })
+            glyph_button(mut v, "show_side", .Sidebar, "Mostrar las venas", .Sidebar)
+            v.spacer("t1", .Fixed { pt: 4.0 }, .Fixed { pt: 1.0 })
+        }
+        for i in first..std.num.min(n, first + fits) { draw_tab(a, mut v, i, w) }
+        if !a.sidebar_shown() { icon_button(mut v, "new2", "plus", "Nueva vena", .Do(.NewVein)) }
+        v.space()
+        icon_button(mut v, "find", "magnifyingglass", "Buscar en la terminal", .Do(.Find))
+        glyph_button(mut v, "sr", .SplitRight, "Dividir a la derecha", .SplitRight)
+        glyph_button(mut v, "sd", .SplitDown, "Dividir abajo", .SplitDown)
+        v.spacer("t2", .Fixed { pt: 6.0 }, .Fixed { pt: 1.0 })
+    }
+}
+
+priv fn draw_tab(a: App, mut v: ui.View<Msg>, i: u64, w: f32) {
+    let vein = a.veins[i]
+    let on = i == a.active
+    let id = v.id_at("tab", vein.id)
+    let hover = v.hover_within(id)
+    let st = v.style(ui.Style { bg: if on { .Some(ink(C_RAISED)) } else { .None }, hover_bg: .Some(ink(if on { C_RAISED } else { C_HOVER })), clip_children: true })
+    v.stack_at("tab", vein.id, ui.Box { style: st, w: .Fixed { pt: w }, h: .Fixed { pt: TABS_H } }) { mut v =>
+        v.row("in", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 8.0, pad: ui.Insets { left: 12.0, right: 4.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+            draw_dot(a, mut v, a.vein_pulse(vein))
+            let face = if on { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }
+            let t = txt(mut v, if on { C_TEXT } else { C_MUTED }, FONT_UI, face)
+            v.text("t", clip(mut v, a.vein_title(vein), ui.Font.sized(FONT_UI, face), w - 66.0), t)
+            v.space()
+            if hover || on { icon_button(mut v, "x", "xmark", "Cerrar vena", .Close(vein.id)) }
+        }
+        if on {
+            let red = v.style(ui.Style { bg: .Some(ink(C_RED)) })
+            v.rect("red", ui.Box { style: red, w: .Fill, h: .Fixed { pt: 2.0 } })
+        }
+    }
+    v.on_click(.Select(i))
+    v.describe(0u8, a.vein_title(vein))
+}
+
+priv fn draw_body(a: App, mut v: ui.View<Msg>) {
+    let body = a.body()
+    let placed = a.placed()
+    let many = placed.panes.len() > 1
+    let clip_st = v.style(ui.Style { bg: .Some(ink(C_BG)), clip_children: true })
+    v.stack("body", ui.Box { style: clip_st, w: .Fill, h: .Fill }) { mut v =>
+        for p in placed.panes {
+            let .Some(i) = a.pane_ix(p.pane) else { continue }
+            let on = a.active < a.veins.len() && a.veins[a.active].focus == p.pane
+            v.col_at("pane", p.pane, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: p.rect.x - body.x, top: p.rect.y - body.y, right: 0.0, bottom: 0.0 } }) { mut v =>
+                v.stack("box", ui.Box { style: clip_st, w: .Fixed { pt: p.rect.w }, h: .Fixed { pt: p.rect.h } }) { mut v =>
+                    ui.terminal.view_pane(a.panes[i].state, mut v)
+                    if many && on {
+                        let red = v.style(ui.Style { bg: .Some(ink(C_RED)) })
+                        v.rect("focus", ui.Box { style: red, w: .Fill, h: .Fixed { pt: 1.0 } })
+                    }
+                }
+            }
+        }
+        for d in placed.dividers {
+            let st = v.style(ui.Style { bg: .Some(ink(C_LINE)) })
+            v.col_at("div", d.node, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: d.rect.x - body.x, top: d.rect.y - body.y, right: 0.0, bottom: 0.0 } }) { mut v =>
+                v.rect("l", ui.Box { style: st, w: .Fixed { pt: d.rect.w }, h: .Fixed { pt: d.rect.h } })
+            }
+        }
+    }
+}
+
+priv fn draw_status(a: App, mut v: ui.View<Msg>) {
+    line_h(mut v, "st_line")
+    v.row("status", ui.Box { w: .Fill, h: .Fixed { pt: STATUS_H - 1.0 }, align: .Center, gap: 14.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+        let .Some(i) = a.focus_ix() else { return }
+        let p = a.panes[i]
+        let dim = txt(mut v, C_MUTED, FONT_SMALL, ui.FACE_REGULAR)
+        let pulse = p.act.pulse(a.now)
+        v.text("cwd", short_path(p.cwd, a.home, 60), dim)
+        v.text("shell", p.shell.label(), dim)
+        let word: str = pulse_word(pulse)
+        if pulse is .Working { word = "$word ${took(elapsed(p.act.since_ns, a.now))}" }
+        let state = txt(mut v, if pulse is .Waiting { C_RED_TEXT } else { C_MUTED }, FONT_SMALL, ui.FACE_REGULAR)
+        v.text("state", word, state)
+        v.space()
+        let size = p.state.term.size()
+        if pane_mode(a, i) is .Some(mode) {
+            let m = txt(mut v, C_RED_TEXT, FONT_SMALL, ui.FACE_REGULAR)
+            v.text("mode", mode, m)
+        }
+        v.text("size", "${size.cols} × ${size.rows}", dim)
+    }
+}
+
+/// Modo del panel cuando no es el normal.
+priv fn pane_mode(a: App, i: u64) -> Option<str> {
+    if a.find is .Some(_) { return .Some("Buscar") }
+    let off = a.panes[i].state.term.viewport_offset()
+    if off > 0 { return .Some("$off líneas arriba") }
+    if a.panes[i].act.full_screen { return .Some("Pantalla completa") }
+    .None
+}
+
+/// Campo de texto con el cursor al final.
+priv fn draw_input(mut v: ui.View<Msg>, text: str, hint: str, size: f32, w: f32) {
+    v.row("input", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 1.0 }) { mut v =>
+        let caret = v.style(ui.Style { bg: .Some(ink(0xC9474C)) })
+        let f = ui.Font.sized(size, ui.FACE_REGULAR)
+        if text.is_empty() {
+            v.rect("c", ui.Box { style: caret, w: .Fixed { pt: 1.5 }, h: .Fixed { pt: size + 4.0 } })
+            let h = txt(mut v, C_FAINT, size, ui.FACE_REGULAR)
+            v.text("h", hint, h)
+            return
+        }
+        // Si no entra se ve el final, que es donde se está escribiendo.
+        let at: u64 = 0
+        while v.measure_text(text[at..text.len()], f) > w && at < text.len() {
+            at += 1
+            while !text.is_char_boundary(at) { at += 1 }
+        }
+        let t = txt(mut v, C_TEXT, size, ui.FACE_REGULAR)
+        v.text("t", text[at..text.len()], t)
+        v.rect("c", ui.Box { style: caret, w: .Fixed { pt: 1.5 }, h: .Fixed { pt: size + 4.0 } })
+    }
+}
+
+priv fn draw_find(a: App, mut v: ui.View<Msg>) {
+    let .Some(q) = a.find else { return }
+    let .Some(i) = a.focus_ix() else { return }
+    let .Some(r) = a.find_rect() else { return }
+    let w = r.w
+    let st = v.style(ui.Style { bg: .Some(ink(C_HOVER)), border: .Some(ink(0x3A3230)), border_w: 1.0, radius: 7.0, overlay: true, clip_children: true })
+    v.col("find_at", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: r.x, top: r.y, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.row("find", ui.Box { style: st, w: .Fixed { pt: w }, h: .Fixed { pt: 38.0 }, align: .Center, gap: 4.0, pad: ui.Insets { left: 10.0, right: 5.0, top: 0.0, bottom: 0.0 } }) { mut v =>
+            symbol(mut v, "magnifyingglass", 11.0, C_MUTED)
+            v.spacer("fs", .Fixed { pt: 2.0 }, .Fixed { pt: 1.0 })
+            draw_input(mut v, q, "Buscar en la terminal", FONT_UI, w - 190.0)
+            let (now, all): (u64, u64) = match a.panes[i].state.overlay {
+                .Find(b) => (b.active, b.matches.len()),
+                _ => (0, 0),
+            }
+            if !q.is_empty() {
+                let n = txt(mut v, if all == 0 { C_RED_TEXT } else { C_MUTED }, FONT_SMALL, ui.FACE_REGULAR)
+                v.text("n", if all == 0 { "Sin resultados" } else { "${std.num.min(now + 1, all)} de $all" }, n)
+            }
+            icon_button(mut v, "up", "chevron.up", "Anterior", .FindStep(-1))
+            icon_button(mut v, "dn", "chevron.down", "Siguiente", .FindStep(1))
+            icon_button(mut v, "x", "xmark", "Cerrar la búsqueda", .Dismiss)
+        }
+    }
+}
+
+priv fn draw_toast(a: App, mut v: ui.View<Msg>) {
+    if a.toast.is_empty() || a.now >= a.toast_until { return }
+    let st = v.style(ui.Style { bg: .Some(ink(C_HOVER)), border: .Some(ink(0x3A3230)), border_w: 1.0, radius: 7.0, overlay: true })
+    v.col("toast_at", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: STATUS_H + 14.0 } }) { mut v =>
+        v.row("toast", ui.Box { style: st, w: .Hug, h: .Hug, pad: ui.Insets.xy(14.0, 9.0) }) { mut v =>
+            let t = txt(mut v, C_TEXT, FONT_UI, ui.FACE_REGULAR)
+            v.text("t", a.toast, t)
+        }
+    }
+}
+
+/// Fondo oscuro y panel centrado arriba; un clic afuera cierra.
+pub fn panel(mut v: ui.View<Msg>, w: f32, top: f32, body: |mut ui.View<Msg>| -> ()) {
+    let shade = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 0.62)), overlay: true })
+    v.stack("shade", ui.Box { style: shade, w: .Fill, h: .Fill }) { mut v => }
+    v.on_click(.Dismiss)
+    v.decorative()
+    v.col("panel_at", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 16.0, top, right: 16.0, bottom: 16.0 } }) { mut v =>
+        let st = v.style(ui.Style { bg: .Some(ink(C_RAISED)), border: .Some(ink(0x352D2B)), border_w: 1.0, radius: 9.0, overlay: true, clip_children: true })
+        v.col("panel", ui.Box { style: st, w: .Fixed { pt: w }, h: .Hug }) { mut v => body(mut v) }
+        v.describe_dialog()
+    }
+}
+
+priv fn draw_palette(a: App, mut v: ui.View<Msg>) {
+    let w = std.f32.min(560.0, a.win_w - 32.0)
+    panel(mut v, w, std.f32.min(84.0, a.win_h * 0.12)) { mut v =>
+        v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: 46.0 }, align: .Center, gap: 10.0, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+            symbol(mut v, "magnifyingglass", 13.0, C_MUTED)
+            draw_input(mut v, a.query, "Buscar un comando o una vena", 14.0, w - 90.0)
+        }
+        line_h(mut v, "sep")
+        v.col("list", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.all(6.0) }) { mut v =>
+            if a.hits.is_empty() {
+                let t = txt(mut v, C_MUTED, FONT_UI, ui.FACE_REGULAR)
+                v.row("none", ui.Box { w: .Fill, h: .Fixed { pt: LIST_ROW_H }, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v => v.text("t", "No hay comandos con ese nombre", t) }
+            }
+            let first: u64 = if a.picked >= LIST_MAX { a.picked + 1 - LIST_MAX } else { 0 }
+            for i in first..std.num.min(a.hits.len(), first + LIST_MAX) { draw_hit(a, mut v, i) }
+        }
+    }
+}
+
+priv fn draw_hit(a: App, mut v: ui.View<Msg>, i: u64) {
+    let (title, keys, icon): (str, str, str) = match a.hits[i] {
+        .Command(c) => (a.commands[c].title.clone(), a.commands[c].keys.clone(), a.commands[c].icon.clone()),
+        .Vein(n) => ("Ir a ${a.vein_title(a.veins[n])}", if n < 9 { go_keys(a, n) } else { "" }, "arrow.right"),
+    }
+    let on = i == a.picked
+    let st = v.style(ui.Style { radius: 6.0, bg: if on { .Some(ink(0x2A1719)) } else { .None }, hover_bg: .Some(ink(if on { 0x2A1719 } else { C_SELECTED })) })
+    v.row_at("hit", i, ui.Box { style: st, w: .Fill, h: .Fixed { pt: LIST_ROW_H }, align: .Center, gap: 10.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+        symbol(mut v, icon, 12.0, if on { C_RED_TEXT } else { C_FAINT })
+        let t = txt(mut v, C_TEXT, FONT_UI + 0.5, ui.FACE_REGULAR)
+        v.text("t", title, t)
+        v.space()
+        let k = txt(mut v, C_FAINT, FONT_SMALL, ui.FACE_REGULAR)
+        v.text("k", keys, k)
+    }
+    v.on_click(.Pick(i))
+    v.describe(0u8, title)
+}
+
+priv fn go_keys(a: App, n: u64) -> str { if a.mac { "⌘${n + 1}" } else { "Ctrl+${n + 1}" } }
+
+priv fn button(mut v: ui.View<Msg>, key: str, label: str, strong: bool, msg: Msg) {
+    let st = v.style(ui.Style {
+        radius: 6.0, border_w: 1.0,
+        bg: if strong { .Some(ink(0x9E2F35)) } else { .None }, hover_bg: .Some(ink(if strong { C_RED } else { C_SELECTED })),
+        border: .Some(ink(if strong { 0x9E2F35 } else { 0x3A3230 })),
+    })
+    v.row(key, ui.Box { style: st, w: .Hug, h: .Fixed { pt: 30.0 }, align: .Center, justify: .Center, min_w: 84.0, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
+        let t = txt(mut v, C_TEXT, FONT_UI, ui.FACE_MEDIUM)
+        v.text("t", label, t)
+    }
+    v.on_click(msg)
+    v.describe(0u8, label)
+}
+
+priv fn draw_confirm(a: App, mut v: ui.View<Msg>, title: str, body: str, detail: str, yes: str) {
+    let w = std.f32.min(440.0, a.win_w - 32.0)
+    panel(mut v, w, a.win_h * 0.24) { mut v =>
+        v.col("c", ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets.all(20.0) }) { mut v =>
+            let h = txt(mut v, C_TEXT, 15.0, ui.FACE_SEMIBOLD)
+            v.text("h", title, h)
+            let b = txt(mut v, C_MUTED, FONT_UI, ui.FACE_REGULAR)
+            v.text("b", body, b)
+            if !detail.is_empty() {
+                let st = v.style(ui.Style { bg: .Some(ink(C_BG)), border: .Some(ink(C_LINE)), border_w: 1.0, radius: 6.0, clip_children: true })
+                let m = txt(mut v, C_TEXT, 12.0, ui.FACE_MONO)
+                v.col("d", ui.Box { style: st, w: .Fill, h: .Hug, gap: 3.0, pad: ui.Insets.xy(12.0, 9.0) }) { mut v =>
+                    let n: u64 = 0
+                    for row in detail.split("\n") {
+                        v.col_ix(n, ui.Box { w: .Fill, h: .Hug, min_h: 15.0 }) { mut v => v.text("t", clip(mut v, row, ui.Font.sized(12.0, ui.FACE_MONO), w - 66.0), m) }
+                        n += 1
+                    }
+                }
+            }
+            v.row("bs", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                button(mut v, "no", "Cancelar", false, .Dismiss)
+                button(mut v, "yes", yes, true, .Accept)
+            }
+        }
+    }
+}
+
+priv fn draw_rename(a: App, mut v: ui.View<Msg>) {
+    let w = std.f32.min(400.0, a.win_w - 32.0)
+    panel(mut v, w, a.win_h * 0.24) { mut v =>
+        v.col("c", ui.Box { w: .Fill, h: .Hug, gap: 12.0, pad: ui.Insets.all(20.0) }) { mut v =>
+            let h = txt(mut v, C_TEXT, 15.0, ui.FACE_SEMIBOLD)
+            v.text("h", "Renombrar vena", h)
+            let st = v.style(ui.Style { bg: .Some(ink(C_BG)), border: .Some(ink(0x4A2A2B)), border_w: 1.0, radius: 6.0, clip_children: true })
+            v.row("f", ui.Box { style: st, w: .Fill, h: .Fixed { pt: 34.0 }, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+                draw_input(mut v, a.query, "Vacío usa el nombre automático", 13.0, w - 70.0)
+            }
+            v.row("bs", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .End }) { mut v =>
+                button(mut v, "no", "Cancelar", false, .Dismiss)
+                button(mut v, "yes", "Guardar", true, .Accept)
+            }
+        }
+    }
+}
