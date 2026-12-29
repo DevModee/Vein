@@ -45,7 +45,7 @@ pub fn apply_prefs(mut a: App, mut r: Rig) needs { Sys } {
     relayout(mut a, mut r)
 }
 
-/// Letra, colores y cursor de un panel. La forma del cursor solo se manda cuando cambia: un programa puede tener la suya.
+/// Letra, colores y cursor de un panel. La forma del cursor solo se manda al abrir y cuando cambia: un programa puede tener la suya.
 pub fn style_pane(mut a: App, i: u64, cursor: bool) {
     let p = preset_for(a.prefs.theme, a.prefs.colors.view_of())
     let kind: ui.terminal.ThemeKind = if luma(p.bg) > 0.5 { .Light } else { .Dark }

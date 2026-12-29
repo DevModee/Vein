@@ -112,7 +112,7 @@ pub fn spawn_pane(mut a: App, mut r: Rig, id: u64, shell: Shell, cwd: str, area:
         id, shell, state: move state, act, scan: MarkScan.new(), project: move project, launch: "",
         cwd: if remote { cwd.clone() } else { move dir }, title: "", command: "",
     })
-    style_pane(mut a, a.panes.len() - 1, a.prefs.cursor != "block")
+    style_pane(mut a, a.panes.len() - 1, true)
     a.dirty = true
 }
 
