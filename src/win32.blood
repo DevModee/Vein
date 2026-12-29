@@ -1,0 +1,13 @@
+/// Lo único que Vein le pide a Windows por su cuenta: barra de título negra y borde apagado.
+namespace vein
+
+pub extern service Win32 {
+    @target(os: "windows")
+    priv fn find_window(parent: u64, after: u64, @ptr class: [u16], title: u64) -> u64 = "FindWindowExW";
+    @target(os: "windows")
+    priv fn window_process(hwnd: u64, mut pid: u32) -> u32 = "GetWindowThreadProcessId";
+    @target(os: "windows")
+    priv fn current_process() -> u32 = "GetCurrentProcessId";
+    @target(os: "windows")
+    priv fn set_attribute(hwnd: u64, attr: u32, mut value: u32, size: u32) -> i32 = "DwmSetWindowAttribute";
+}
