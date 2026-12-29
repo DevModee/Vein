@@ -1,0 +1,244 @@
+/// Estado de la ventana: venas, paneles, superposiciones y la geometría del marco.
+namespace vein
+
+pub const SIDEBAR_W: f32 = 260.0
+pub const TABS_H: f32 = 36.0
+pub const STATUS_H: f32 = 26.0
+pub const FONT_MIN: f32 = 8.0
+pub const FONT_MAX: f32 = 32.0
+pub const FONT_DEFAULT: f32 = 13.0
+
+pub struct Pane {
+    pub id: u64,
+    pub shell: Shell,
+    pub state: ui.terminal.PaneState,
+    pub act: Activity,
+    pub scan: MarkScan,
+    pub cwd: str,
+    /// Título que puso el programa que corre, ya limpio.
+    pub title: str,
+    /// Lo que escribió el usuario para lanzar el comando actual.
+    pub command: str,
+}
+
+pub struct Vein {
+    pub id: u64,
+    /// Nombre elegido por el usuario; vacío si nunca la renombró.
+    pub name: str,
+    pub tree: Tree,
+    pub focus: u64,
+}
+
+pub enum Overlay {
+    None,
+    Palette,
+    Usage,
+    Rename(u64),
+    /// Pegar varias líneas en una shell que las ejecutaría de una.
+    Paste { text: str, lines: u64 },
+    ClosePane { pane: u64, running: str },
+    CloseVein { vein: u64, running: str },
+    Quit(u64),
+}
+
+@derive(Copy, Eq, Show)
+pub enum Msg {
+    Do(Action),
+    Select(u64),
+    Close(u64),
+    Pick(u64),
+    Range(u64),
+    FindStep(i64),
+    Accept,
+    Dismiss,
+}
+
+pub struct App {
+    pub veins: Vec<Vein>,
+    pub active: u64,
+    pub panes: Vec<Pane>,
+    pub shells: Vec<Installed>,
+    pub commands: Vec<Command>,
+    pub home: str,
+    pub mac: bool,
+    pub win_w: f32,
+    pub win_h: f32,
+    pub focused: bool,
+    pub sidebar: bool,
+    pub overlay: Overlay,
+    /// Texto de la paleta o del campo de renombrar.
+    pub query: str,
+    pub picked: u64,
+    pub hits: Vec<Hit>,
+    pub find: Option<str>,
+    pub usage: Usage,
+    pub range: u64,
+    pub font: f32,
+    pub metrics: ui.terminal.CellMetrics,
+    pub faces: Faces,
+    pub now: u64,
+    pub toast: str,
+    pub toast_until: u64,
+    pub pending: Vec<Msg>,
+    pub dirty: bool,
+}
+
+@derive(Copy)
+pub struct Faces {
+    pub mono: u8 = ui.FACE_MONO,
+    pub bold: u8 = ui.FACE_MONO,
+    pub italic: u8 = ui.FACE_MONO,
+    pub bold_italic: u8 = ui.FACE_MONO,
+}
+
+/// Una fila de la paleta: un comando del catálogo o una vena abierta.
+@derive(Copy, Eq)
+pub enum Hit { Command(u64), Vein(u64) }
+
+pub fn App.pane_ix(a: App, id: u64) -> Option<u64> {
+    for i in 0..a.panes.len() { if a.panes[i].id == id { return .Some(i) } }
+    .None
+}
+
+pub fn App.vein_ix(a: App, id: u64) -> Option<u64> {
+    for i in 0..a.veins.len() { if a.veins[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// Índice del panel que recibe el teclado.
+pub fn App.focus_ix(a: App) -> Option<u64> {
+    if a.active >= a.veins.len() { return .None }
+    a.pane_ix(a.veins[a.active].focus)
+}
+
+/// Espacio de los paneles dentro de la ventana.
+pub fn App.body(a: App) -> ui.Rect {
+    let x: f32 = if a.sidebar_shown() { SIDEBAR_W } else { 0.0 }
+    ui.Rect.new(x, TABS_H, std.f32.max(1.0, a.win_w - x), std.f32.max(1.0, a.win_h - TABS_H - STATUS_H))
+}
+
+/// En una ventana angosta la barra se esconde sola para no comerse la terminal.
+pub fn App.sidebar_shown(a: App) -> bool { a.sidebar && a.win_w >= SIDEBAR_W + 320.0 }
+
+pub fn App.placed(a: App) -> Placed {
+    if a.active >= a.veins.len() { return Placed { panes: [], dividers: [] } }
+    a.veins[a.active].tree.placed(a.body())
+}
+
+/// Lugar de la barra de búsqueda, sobre la esquina del panel enfocado.
+pub fn App.find_rect(a: App) -> Option<ui.Rect> {
+    if a.find is .None || a.active >= a.veins.len() { return .None }
+    for p in a.placed().panes {
+        if p.pane != a.veins[a.active].focus { continue }
+        let w = std.f32.max(200.0, std.f32.min(440.0, p.rect.w - 16.0))
+        return .Some(ui.Rect.new(std.f32.max(0.0, p.rect.x + p.rect.w - 8.0 - w), p.rect.y + 8.0, w, 38.0))
+    }
+    .None
+}
+
+pub fn Overlay.shown(o: Overlay) -> bool { !(o is .None) }
+
+/// Estado de la vena: gana lo que pide atención.
+pub fn App.vein_pulse(a: App, v: Vein) -> Pulse {
+    let best: Pulse = .Ended
+    for id in v.tree.leaves() {
+        let .Some(i) = a.pane_ix(id) else { continue }
+        let p = a.panes[i].act.pulse(a.now)
+        if rank(p) > rank(best) { best = p }
+    }
+    best
+}
+
+priv fn rank(p: Pulse) -> u8 { match p { .Ended => 0, .Idle => 1, .Working => 2, .Waiting => 3 } }
+
+/// Panel que representa a la vena: el que tiene el estado que se muestra, si no el enfocado.
+pub fn App.lead_pane(a: App, v: Vein) -> Option<u64> {
+    let want = a.vein_pulse(v)
+    let focus = a.pane_ix(v.focus)
+    if focus is .Some(i) && a.panes[i].act.pulse(a.now) == want { return focus }
+    for id in v.tree.leaves() {
+        if a.pane_ix(id) is .Some(i) && a.panes[i].act.pulse(a.now) == want { return .Some(i) }
+    }
+    focus
+}
+
+pub fn App.vein_title(a: App, v: Vein) -> str {
+    if !v.name.is_empty() { return v.name.clone() }
+    let .Some(i) = a.lead_pane(v) else { return "Vena" }
+    if !a.panes[i].title.is_empty() { return a.panes[i].title.clone() }
+    if !a.panes[i].cwd.is_empty() { return base_name(a.panes[i].cwd) }
+    a.panes[i].shell.label()
+}
+
+/// Segunda línea en la barra: qué corre o dónde está.
+pub fn App.vein_detail(a: App, v: Vein) -> str {
+    let .Some(i) = a.lead_pane(v) else { return "" }
+    if a.panes[i].act.ended { return "Terminó" }
+    if !(a.panes[i].act.pulse(a.now) is .Idle) && !a.panes[i].command.is_empty() {
+        return a.panes[i].command.clone()
+    }
+    short_path(a.panes[i].cwd, a.home, 34)
+}
+
+/// Resultado corto a la derecha: cuánto lleva, o cómo terminó lo último que no se vio.
+pub fn App.vein_note(a: App, v: Vein) -> (str, bool) {
+    let .Some(i) = a.lead_pane(v) else { return ("", false) }
+    let act = a.panes[i].act
+    match act.pulse(a.now) {
+        .Working => (took(elapsed(act.since_ns, a.now)), false),
+        .Waiting => ("espera", true),
+        .Ended => ("", false),
+        .Idle => {
+            if !act.unseen { return ("", false) }
+            if act.code is .Some(c) && c != 0 { return ("falló", true) }
+            ("listo", false)
+        }
+    }
+}
+
+pub fn pulse_word(p: Pulse) -> str {
+    match p { .Idle => "Quieta", .Working => "Trabajando", .Waiting => "Esperando respuesta", .Ended => "Terminada" }
+}
+
+/// Filas de la paleta para el texto actual: primero comandos, después venas abiertas.
+pub fn App.refresh_hits(mut a: App) {
+    let out: Vec<Hit> = []
+    for i in 0..a.commands.len() {
+        if matches(a.commands[i].title, a.query) { out.push(.Command(i)) }
+    }
+    for i in 0..a.veins.len() {
+        if matches("Ir a ${a.vein_title(a.veins[i])}", a.query) { out.push(.Vein(i)) }
+    }
+    a.hits = move out
+    if a.picked >= a.hits.len() { a.picked = 0 }
+}
+
+/// Texto que el usuario escribió después de la última marca de prompt.
+pub fn typed_command(t: vt.Terminal) -> str {
+    let n = t.prompt_marks_len()
+    while n > 0 {
+        n -= 1
+        let .Some(m) = t.prompt_mark_at(n) else { continue }
+        if !(m.phase is .Input) { continue }
+        let sb = t.scrollback_len()
+        if m.abs_row >= sb + t.rows() { return "" }
+        let row: str = if m.abs_row < sb { t.scrollback_row_text(m.abs_row) } else { t.row_text(m.abs_row - sb) }
+        let out: str = ""
+        let col: u64 = 0
+        for c in row.chars() {
+            if col >= m.col && col < m.col + 160 { out.push(std.text.from_scalar(c)) }
+            col += 1
+        }
+        return out.trim().clone()
+    }
+    ""
+}
+
+/// Quita el último carácter completo.
+pub fn drop_last(s: str) -> str {
+    let end = s.len()
+    if end == 0 { return "" }
+    end -= 1
+    while end > 0 && !s.is_char_boundary(end) { end -= 1 }
+    s[0..end].clone()
+}
