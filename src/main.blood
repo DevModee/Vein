@@ -274,6 +274,9 @@ priv fn loop_until_quit(mut a: App, mut r: Rig, session: str) needs { Sys } {
             r.sh.poll_window(wait, mut into, mut r.scene, ui.OutlineText {}, false)
         }
         a.now = std.sys.Clock.now()
+        // El redibujado durante el arrastre consume los avisos de tamaño: se toma de la escena.
+        let (vw, vh) = (r.scene.slab.v.vw, r.scene.slab.v.vh)
+        if vw != a.win_w || vh != a.win_h { resized(mut a, mut r, vw, vh) }
         for i in 0..n {
             let ev = evs.get(i)
             let ime = read_ime(r.sh, ev.kind)

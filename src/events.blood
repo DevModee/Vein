@@ -5,15 +5,21 @@ priv const DIVIDER_GRAB: f32 = 4.0
 
 priv fn inside(r: ui.Rect, x: f32, y: f32) -> bool { x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h }
 
+/// La ventana mide `w` por `h`: vuelve a repartir los paneles y avisa a cada proceso.
+pub fn resized(mut a: App, mut r: Rig, w: f32, h: f32) needs { Sys } {
+    a.win_w = w
+    a.win_h = h
+    remeasure(mut a, r)
+    relayout(mut a, mut r)
+    a.dirty = true
+}
+
 pub fn on_event(mut a: App, mut r: Rig, ev: ui.engine.HostEvent, ime: str) needs { Sys } {
     let k = ev.kind
     if k == ui.engine.EV_QUIT { ask_quit(mut a, mut r); return }
     if k == ui.engine.EV_RESIZE {
-        a.win_w = ev.a.to_f32() / 16.0
-        a.win_h = ev.b.to_f32() / 16.0
-        remeasure(mut a, r)
         to_scene(mut a, mut r, ev)
-        relayout(mut a, mut r)
+        resized(mut a, mut r, ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0)
         return
     }
     if k == ui.engine.EV_FOCUS || k == ui.engine.EV_BLUR {
