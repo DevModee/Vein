@@ -1,0 +1,199 @@
+name: build
+
+# Every push to main builds and tests on each system. A tag like v0.1.0 also publishes a release.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  BLOOD_VERSION: "0.0.25"
+  WGPU_VERSION: v29.0.1.1
+  # Runs on any 64-bit CPU, not only on ones like the runner's.
+  BLOOD_CPU: generic
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Blood
+        run: |
+          Invoke-WebRequest "https://raw.githubusercontent.com/anomalyco/blood/v$env:BLOOD_VERSION/tools/install/install.ps1" -OutFile "$env:RUNNER_TEMP\install-blood.ps1"
+          & "$env:RUNNER_TEMP\install-blood.ps1" -Version $env:BLOOD_VERSION -NoPathUpdate
+          "$env:LOCALAPPDATA\Programs\Blood\bin" >> $env:GITHUB_PATH
+          "$env:ProgramFiles\LLVM\bin" >> $env:GITHUB_PATH
+      - name: Check
+        run: |
+          blood check; if ($LASTEXITCODE) { exit 1 }
+          blood lint; if ($LASTEXITCODE) { exit 1 }
+          blood test; if ($LASTEXITCODE) { exit 1 }
+      - name: Build
+        run: |
+          New-Item -ItemType Directory -Force build | Out-Null
+          blood build vein.main -o build/vein.exe; if ($LASTEXITCODE) { exit 1 }
+      - name: Package
+        run: |
+          $out = "dist\vein-windows-x86_64"
+          New-Item -ItemType Directory -Force "$out\scripts", "$out\assets" | Out-Null
+          Copy-Item build\vein.exe, Install.cmd, README.md, LICENSE $out
+          Copy-Item scripts\install.ps1 "$out\scripts"
+          Copy-Item -Recurse assets\fonts "$out\assets"
+          Compress-Archive $out "dist\vein-windows-x86_64.zip"
+      - name: Open the window
+        run: |
+          $env:VEIN_DATA = "$env:RUNNER_TEMP\vein-data"
+          $p = Start-Process dist\vein-windows-x86_64\vein.exe -PassThru
+          Start-Sleep 12
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $s = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $b = New-Object System.Drawing.Bitmap $s.Width, $s.Height
+          [System.Drawing.Graphics]::FromImage($b).CopyFromScreen(0, 0, 0, 0, $b.Size)
+          $b.Save("$PWD\dist\windows.png")
+          if ($p.HasExited) { throw "Vein closed by itself with code $($p.ExitCode)" }
+          $p.Kill()
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shot-windows
+          path: dist/*.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vein-windows
+          path: dist/*.zip
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Blood
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/anomalyco/blood/v$BLOOD_VERSION/tools/install/install.sh" -o "$RUNNER_TEMP/install-blood.sh"
+          sh "$RUNNER_TEMP/install-blood.sh" --version "$BLOOD_VERSION"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: Check
+        run: blood check && blood lint && blood test
+      - name: Build
+        run: mkdir -p build && blood build vein.main -o build/vein
+      - name: Package
+        run: |
+          mkdir -p dist
+          sh scripts/app.sh build/vein dist/Vein.app
+          ditto -c -k --keepParent dist/Vein.app dist/vein-macos-arm64.zip
+      - name: Open the window
+        run: |
+          VEIN_DATA="$RUNNER_TEMP/vein-data" dist/Vein.app/Contents/MacOS/vein &
+          pid=$!
+          sleep 12
+          screencapture -x dist/macos.png || true
+          kill -0 $pid
+          kill $pid
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shot-macos
+          path: dist/*.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vein-macos
+          path: dist/*.zip
+
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04, wgpu: x86_64 }
+          - { arch: arm64, runner: ubuntu-24.04-arm, wgpu: aarch64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Blood and the desktop libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -yqq --no-install-recommends clang-19 lld-19 patchelf \
+            libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev libdbus-1-dev \
+            mesa-vulkan-drivers xvfb imagemagick x11-utils
+          curl -fsSL "https://github.com/gfx-rs/wgpu-native/releases/download/$WGPU_VERSION/wgpu-linux-${{ matrix.wgpu }}-release.zip" -o "$RUNNER_TEMP/wgpu.zip"
+          unzip -q "$RUNNER_TEMP/wgpu.zip" -d "$RUNNER_TEMP/wgpu"
+          sudo cp -r "$RUNNER_TEMP/wgpu/include/." /usr/local/include/
+          sudo cp "$RUNNER_TEMP/wgpu/lib/libwgpu_native.so" /usr/local/lib/
+          sudo ldconfig
+          curl -fsSL "https://raw.githubusercontent.com/anomalyco/blood/v$BLOOD_VERSION/tools/install/install.sh" -o "$RUNNER_TEMP/install-blood.sh"
+          sh "$RUNNER_TEMP/install-blood.sh" --version "$BLOOD_VERSION"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          echo "/usr/lib/llvm-19/bin" >> "$GITHUB_PATH"
+          echo "BLOOD_CC=/usr/lib/llvm-19/bin/clang" >> "$GITHUB_ENV"
+      - name: Check
+        run: blood check && blood lint && blood test
+      - name: Build
+        run: mkdir -p build && blood build vein.main -o build/vein
+      - name: Package
+        run: |
+          name=vein-linux-${{ matrix.arch }}
+          out=dist/$name
+          mkdir -p "$out/bin" "$out/lib/vein" "$out/share/vein/fonts"
+          cp build/vein "$out/bin/"
+          cp /usr/local/lib/libwgpu_native.so "$out/lib/vein/"
+          patchelf --set-rpath '$ORIGIN/../lib/vein' "$out/bin/vein"
+          cp assets/fonts/* "$out/share/vein/fonts/"
+          cp brand/vein-icon-256.png "$out/share/vein/vein.png"
+          cp scripts/install.sh README.md LICENSE "$out/"
+          chmod +x "$out/install.sh"
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+          ldd "$out/bin/vein"
+      - name: Open the window
+        run: |
+          # Without the system copy it has to find the one in the package.
+          sudo mv /usr/local/lib/libwgpu_native.so "$RUNNER_TEMP/"
+          sh dist/vein-linux-${{ matrix.arch }}/install.sh
+          export DISPLAY=:7 VEIN_DATA="$RUNNER_TEMP/vein-data"
+          Xvfb :7 -screen 0 1280x800x24 &
+          sleep 2
+          "$HOME/.local/bin/vein" &
+          pid=$!
+          sleep 15
+          import -window root dist/linux-${{ matrix.arch }}.png || true
+          kill -0 $pid
+          kill $pid
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shot-linux-${{ matrix.arch }}
+          path: dist/*.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vein-linux-${{ matrix.arch }}
+          path: dist/*.tar.gz
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, macos, linux]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: vein-*
+          merge-multiple: true
+          path: dist
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum vein-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "Vein ${GITHUB_REF_NAME#v}" --generate-notes vein-* SHA256SUMS.txt
