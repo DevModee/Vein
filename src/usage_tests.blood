@@ -1,0 +1,45 @@
+namespace vein
+
+test "fechas ISO y calendario" {
+    assert iso_secs(b"1970-01-02T00:00:01") == .Some(86401)
+    assert iso_secs(b"2026-12-22T21:19:58.562Z") == .Some(1797974398)
+    assert iso_secs(b"2026-13-22T21:19:58") is .None
+    assert day_month(day_number(2024, 2, 29).to_u64()) == (29, 2)
+    assert weekday(day_number(2026, 12, 28).to_u64()) == 0
+}
+
+test "claude: cuenta cada mensaje una vez y separa la caché" {
+    let u = Usage {}
+    let line = b"{\"message\":{\"model\":\"claude-x\",\"id\":\"msg_1\",\"content\":[{\"text\":\"\\\"usage\\\":{\"}],\"usage\":{\"input_tokens\":10,\"cache_creation_input_tokens\":5,\"cache_read_input_tokens\":100,\"output_tokens\":7}},\"type\":\"assistant\",\"timestamp\":\"2026-12-22T21:19:58.562Z\"}"
+    u.claude_line(line)
+    u.claude_line(line)
+    u.claude_line(b"{\"type\":\"user\",\"message\":{\"usage\":{\"input_tokens\":99}}}")
+    let s = u.summary(day_number(2026, 12, 22).to_u64(), 7)
+    assert s.total == Tally { fresh: 15, cached: 100, out: 7, turns: 1 }
+    assert s.models[0].0 == "claude-x"
+    assert s.bars.len() == 7
+    assert s.bars[6] == (22, 0)
+    assert s.heat[1 * 24 + 21] == 22
+}
+
+test "codex: usa el último incremento e ignora repetidos" {
+    let u = Usage {}
+    let model: str = ""
+    let total: u64 = 0
+    u.codex_line(b"{\"timestamp\":\"2026-12-22T10:00:00Z\",\"type\":\"turn_context\",\"payload\":{\"model\":\"gpt-x\"}}", mut model, mut total)
+    let line = b"{\"timestamp\":\"2026-12-22T10:00:01Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"total_token_usage\":{\"input_tokens\":50,\"total_tokens\":60},\"last_token_usage\":{\"input_tokens\":30,\"cached_input_tokens\":20,\"output_tokens\":4,\"total_tokens\":34}}}}"
+    u.codex_line(line, mut model, mut total)
+    u.codex_line(line, mut model, mut total)
+    let s = u.summary(day_number(2026, 12, 23).to_u64(), 0)
+    assert s.total == Tally { fresh: 10, cached: 20, out: 4, turns: 1 }
+    assert s.models[0].0 == "gpt-x" && s.models[0].1
+    assert s.bars.len() == 2
+}
+
+test "números cortos" {
+    assert compact(950) == "950"
+    assert compact(12_340) == "12,3 k"
+    assert compact(3_100_000) == "3,1 M"
+    assert compact(10_287_941_131) == "10,3 mil M"
+    assert compact(160_018_605) == "160 M"
+}
