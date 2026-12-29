@@ -1,0 +1,499 @@
+/// Teclado y mouse: decide si un evento es de Vein o del programa del panel.
+namespace vein
+
+priv const DIVIDER_GRAB: f32 = 4.0
+
+priv fn inside(r: ui.Rect, x: f32, y: f32) -> bool { x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h }
+
+pub fn on_event(mut a: App, mut r: Rig, ev: ui.engine.HostEvent, ime: str) needs { Sys } {
+    let k = ev.kind
+    if k == ui.engine.EV_QUIT { ask_quit(mut a, mut r); return }
+    if k == ui.engine.EV_RESIZE {
+        a.win_w = ev.a.to_f32() / 16.0
+        a.win_h = ev.b.to_f32() / 16.0
+        remeasure(mut a, r)
+        to_scene(mut a, mut r, ev)
+        relayout(mut a, mut r)
+        return
+    }
+    if k == ui.engine.EV_FOCUS || k == ui.engine.EV_BLUR {
+        a.focused = k == ui.engine.EV_FOCUS
+        r.grab = .None
+        r.drag = .None
+        if a.focus_ix() is .Some(i) { let _ = translate(a, mut r, i, ev, ui.Rect.new(0.0, 0.0, 1.0, 1.0), "") }
+        if a.focused && a.active < a.veins.len() {
+            for id in a.veins[a.active].tree.leaves() {
+                if a.pane_ix(id) is .Some(i) { a.panes[i].act.unseen = false }
+            }
+        }
+        relayout(mut a, mut r)
+        return
+    }
+    if k == ui.engine.EV_MOVE || k == ui.engine.EV_DOWN || k == ui.engine.EV_UP {
+        r.px = ev.a.to_f32() / 16.0
+        r.py = ev.b.to_f32() / 16.0
+        on_pointer(mut a, mut r, ev)
+        return
+    }
+    if k == ui.engine.EV_SCROLL { on_scroll(mut a, mut r, ev); return }
+    if k == ui.engine.EV_KEY && on_shortcut(mut a, mut r, ev) { return }
+    if k == ui.engine.EV_KEY || k == ui.engine.EV_TEXT || k == ui.engine.EV_COMMIT || k == ui.engine.EV_PREEDIT || k == ui.engine.EV_KEY_UP {
+        if a.overlay.shown() || a.find is .Some(_) {
+            if k != ui.engine.EV_KEY_UP { on_field(mut a, mut r, ev, ime) }
+            return
+        }
+        to_pane(mut a, mut r, ev, ime)
+        return
+    }
+    if k == ui.engine.EV_MODS && !a.overlay.shown() { to_pane(mut a, mut r, ev, ime) }
+}
+
+/// Vuelve a medir la letra cuando cambia el tamaño o la escala de la pantalla.
+pub fn remeasure(mut a: App, r: Rig) needs { ui.WindowHost } {
+    let m = measure(r.sh, a.faces, a.font)
+    if m == a.metrics { return }
+    a.metrics = m
+    for i in 0..a.panes.len() { a.panes[i].state.set_metrics(m, a.font) }
+}
+
+priv fn to_scene(mut a: App, mut r: Rig, ev: ui.engine.HostEvent) {
+    if ev.input(r.px, r.py) is .Some(inp) {
+        let before = r.scene.hovered()
+        r.scene.input_with(mut a, inp, draw, on_msg)
+        if ev.kind != ui.engine.EV_MOVE || r.scene.hovered() != before { a.dirty = true }
+    }
+}
+
+pub fn on_msg(mut a: App, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    a.pending.push(m)
+    cmds
+}
+
+priv fn translate(a: App, mut r: Rig, i: u64, ev: ui.engine.HostEvent, at: ui.Rect, ime: str) -> Option<ui.terminal.PaneInput> {
+    let moved = ev.kind == ui.engine.EV_MOVE || ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_UP
+    let e = ui.engine.HostEvent {
+        t_ns: a.now,
+        a: if moved { ev.a - (at.x * 16.0).to_i32() } else { ev.a },
+        b: if moved { ev.b - (at.y * 16.0).to_i32() } else { ev.b },
+        ..ev
+    }
+    let ctx = ui.terminal.InputContext {
+        overlay_open: false, has_selection: a.panes[i].state.selection is .Some(_), platform: ui.terminal.HostPlatform.current(),
+    }
+    ui.terminal.translate_host_event(e, a.metrics, a.panes[i].state.term.size(), r.px - at.x, r.py - at.y, ctx, ime, mut r.keys)
+}
+
+priv fn feed_input(mut a: App, mut r: Rig, i: u64, ev: ui.engine.HostEvent, at: ui.Rect, ime: str) needs { Sys } {
+    let .Some(inp) = translate(a, mut r, i, ev, at, ime) else { return }
+    let acts: Vec<ui.terminal.PaneAction> = []
+    let id = a.panes[i].id
+    if a.panes[i].state.has_pending_snapshot() { a.panes[i].state.flush_snapshot() }
+    a.panes[i].state.handle_input(inp, a.now, mut acts)
+    apply(mut a, mut r, id, move acts)
+}
+
+priv fn to_pane(mut a: App, mut r: Rig, ev: ui.engine.HostEvent, ime: str) needs { Sys } {
+    let .Some(i) = a.focus_ix() else { return }
+    if ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT || ev.kind == ui.engine.EV_COMMIT {
+        r.last_io = a.now
+        let enter = ev.kind == ui.engine.EV_KEY && ev.a == ui.engine.HOST_KEY_ENTER
+        if a.panes[i].act.ended {
+            if enter { close_pane(mut a, mut r, a.panes[i].id) }
+            return
+        }
+        a.panes[i].act.on_input()
+        if enter && a.panes[i].shell.enter_starts() && !a.panes[i].act.running {
+            let typed = typed_command(a.panes[i].state.term)
+            if !typed.is_empty() {
+                a.panes[i].command = move typed
+                a.panes[i].act.begin(a.now)
+            }
+        }
+        a.dirty = true
+    }
+    feed_input(mut a, mut r, i, ev, ui.Rect.new(0.0, 0.0, 1.0, 1.0), ime)
+}
+
+// Mouse
+
+priv fn pane_at(a: App, x: f32, y: f32) -> Option<PaneRect> {
+    for p in a.placed().panes { if inside(p.rect, x, y) { return .Some(p) } }
+    .None
+}
+
+priv fn divider_at(a: App, x: f32, y: f32) -> Option<Divider> {
+    for d in a.placed().dividers {
+        let g = ui.Rect.new(d.rect.x - DIVIDER_GRAB, d.rect.y - DIVIDER_GRAB, d.rect.w + DIVIDER_GRAB * 2.0, d.rect.h + DIVIDER_GRAB * 2.0)
+        if inside(g, x, y) { return .Some(d) }
+    }
+    .None
+}
+
+priv fn over_find(a: App, x: f32, y: f32) -> bool { if a.find_rect() is .Some(f) { inside(f, x, y) } else { false } }
+
+priv fn on_pointer(mut a: App, mut r: Rig, ev: ui.engine.HostEvent) needs { Sys } {
+    let (x, y) = (r.px, r.py)
+    let button = ui.engine.button_from_mods(ev.mods)
+    if r.drag is .Some(d) {
+        if ev.kind == ui.engine.EV_UP { r.drag = .None } else if a.active < a.veins.len() {
+            a.veins[a.active].tree.drag(d, x, y)
+            relayout(mut a, mut r)
+        }
+        set_cursor(a, mut r)
+        return
+    }
+    if r.grab is .Some(id) {
+        for p in a.placed().panes {
+            if p.pane == id && a.pane_ix(id) is .Some(i) { feed_input(mut a, mut r, i, ev, p.rect, "") }
+        }
+        if ev.kind == ui.engine.EV_UP { r.grab = .None }
+        return
+    }
+    if !a.overlay.shown() && !over_find(a, x, y) {
+        if ev.kind == ui.engine.EV_DOWN && button is .Left && divider_at(a, x, y) is .Some(d) {
+            r.drag = .Some(d)
+            return
+        }
+        if pane_at(a, x, y) is .Some(p) && a.pane_ix(p.pane) is .Some(i) {
+            if ev.kind == ui.engine.EV_DOWN { on_pane_down(mut a, mut r, ev, p, i, button); return }
+            if ev.kind == ui.engine.EV_MOVE && divider_at(a, x, y) is .None { feed_input(mut a, mut r, i, ev, p.rect, "") }
+        }
+    }
+    to_scene(mut a, mut r, ev)
+    set_cursor(a, mut r)
+}
+
+priv fn on_pane_down(mut a: App, mut r: Rig, ev: ui.engine.HostEvent, p: PaneRect, i: u64, button: ui.Button) needs { Sys } {
+    if a.veins[a.active].focus != p.pane {
+        close_find(mut a)
+        a.veins[a.active].focus = p.pane
+        relayout(mut a, mut r)
+    }
+    a.panes[i].act.on_input()
+    let app_mouse = !(a.panes[i].state.term.modes().mouse_tracking is .None)
+    let shift = ui.terminal.mods_from_host(ev.mods).shift
+    if button is .Right && (!app_mouse || shift) {
+        if a.panes[i].state.selection is .Some(_) { copy(mut a, mut r) } else { paste(mut a, mut r) }
+        return
+    }
+    r.grab = .Some(p.pane)
+    feed_input(mut a, mut r, i, ev, p.rect, "")
+}
+
+priv fn on_scroll(mut a: App, mut r: Rig, ev: ui.engine.HostEvent) needs { Sys } {
+    if !a.overlay.shown() && pane_at(a, r.px, r.py) is .Some(p) && a.pane_ix(p.pane) is .Some(i) {
+        let m = ui.terminal.mods_from_host(ev.mods)
+        if m.ctrl && !a.mac {
+            if ev.b != 0 { run(mut a, mut r, if ev.b > 0 { .ZoomIn } else { .ZoomOut }) }
+            return
+        }
+        feed_input(mut a, mut r, i, ev, p.rect, "")
+        a.dirty = true
+        return
+    }
+    to_scene(mut a, mut r, ev)
+}
+
+pub fn set_cursor(a: App, mut r: Rig) needs { ui.WindowHost } {
+    let kind: ui.PointerCursor = .Default
+    if !a.overlay.shown() && !over_find(a, r.px, r.py) {
+        let d = if r.drag is .Some(_) { r.drag } else { divider_at(a, r.px, r.py) }
+        if d is .Some(x) {
+            kind = if x.dir is .Right { .ResizeEW } else { .ResizeNS }
+        } else if pane_at(a, r.px, r.py) is .Some(p) && a.pane_ix(p.pane) is .Some(i) {
+            kind = if a.panes[i].state.hover is .Some(_) { .Pointer } else { .Text }
+        }
+    }
+    let _ = r.sh.set_cursor(kind)
+}
+
+// Teclado
+
+/// Atajos de Vein. Devuelve verdadero si la tecla ya se usó.
+priv fn on_shortcut(mut a: App, mut r: Rig, ev: ui.engine.HostEvent) -> bool needs { Sys } {
+    let m = ui.terminal.mods_from_host(ev.mods)
+    let found: Option<Action> = if a.mac { mac_action_for(ev.a, m.shift, m.alt, m.ctrl, m.super_key) } else if m.super_key { .None } else { action_for(ev.a, m.shift, m.alt, m.ctrl) }
+    let plain_c = ev.a == 'c' || ev.a == 'C'
+    if found is .None && !a.mac && m.ctrl && !m.shift && !m.alt && plain_c && !a.overlay.shown() {
+        // Ctrl+C copia solo si hay algo seleccionado; si no, interrumpe.
+        if a.focus_ix() is .Some(i) && a.panes[i].state.selection is .Some(_) { copy(mut a, mut r); return true }
+    }
+    let .Some(act) = found else { return false }
+    if a.overlay.shown() {
+        // Con un panel abierto solo valen los atajos de paneles; pegar va al campo de texto.
+        match act {
+            .Paste => { type_text(mut a, first_line(r.sh.clipboard_read() ?? "")); return true }
+            .Palette => { if a.overlay is .Palette { dismiss(mut a, mut r); return true } }
+            .Usage => { if a.overlay is .Usage { dismiss(mut a, mut r); return true } }
+            _ => return true,
+        }
+        if !(a.overlay is .Palette) && !(a.overlay is .Usage) { return true }
+    } else if act is .Paste && a.find is .Some(_) {
+        type_text(mut a, first_line(r.sh.clipboard_read() ?? ""))
+        return true
+    }
+    run(mut a, mut r, act)
+    true
+}
+
+priv fn first_line(s: str) -> str {
+    for l in s.split("\n") { return l.trim().clone() }
+    ""
+}
+
+priv fn type_text(mut a: App, text: str) {
+    let add: str = ""
+    for c in text.chars() { if c >= 32 && c != 127 { add.push(std.text.from_scalar(c)) } }
+    if add.is_empty() { return }
+    a.dirty = true
+    if a.overlay.shown() {
+        if a.query.len() + add.len() > 200 { return }
+        a.query.push(add)
+        a.picked = 0
+        a.refresh_hits()
+        return
+    }
+    if a.find is .Some(q) && q.len() + add.len() <= 200 { set_find(mut a, "$q$add") }
+}
+
+pub fn set_find(mut a: App, q: str) {
+    if a.focus_ix() is .Some(i) { a.panes[i].state.set_find_query(q) }
+    a.find = .Some(q.clone())
+    a.dirty = true
+}
+
+pub fn close_find(mut a: App) {
+    if a.find is .None { return }
+    a.find = .None
+    if a.focus_ix() is .Some(i) { a.panes[i].state.cancel_overlay() }
+    a.dirty = true
+}
+
+/// Teclas para la paleta, el campo de renombrar, la búsqueda y las confirmaciones.
+priv fn on_field(mut a: App, mut r: Rig, ev: ui.engine.HostEvent, ime: str) needs { Sys } {
+    if ev.kind == ui.engine.EV_PREEDIT { return }
+    if ev.kind == ui.engine.EV_COMMIT { type_text(mut a, ime); return }
+    if ev.kind == ui.engine.EV_TEXT {
+        if ev.b > 0 { type_text(mut a, std.text.from_scalar(ev.b.to_u32())) }
+        return
+    }
+    let m = ui.terminal.mods_from_host(ev.mods)
+    let key = ev.a
+    let text: str = if a.overlay.shown() { a.query.clone() } else if a.find is .Some(q) { q.clone() } else { "" }
+    if key == ui.engine.HOST_KEY_ESCAPE { dismiss(mut a, mut r); return }
+    if key == ui.engine.HOST_KEY_SPACE { type_text(mut a, " "); return }
+    if key == ui.engine.HOST_KEY_ENTER {
+        if a.overlay.shown() { accept(mut a, mut r) } else { find_step(mut a, if m.shift { -1 } else { 1 }) }
+        return
+    }
+    if key == ui.engine.HOST_KEY_BACKSPACE {
+        let next: str = if m.ctrl || m.super_key { "" } else { drop_last(text) }
+        if a.overlay.shown() { a.query = move next; a.picked = 0; a.refresh_hits(); a.dirty = true } else { set_find(mut a, next) }
+        return
+    }
+    let step: i64 = if key == ui.engine.HOST_KEY_DOWN || key == ui.engine.HOST_KEY_TAB && !m.shift { 1 } else if key == ui.engine.HOST_KEY_UP || key == ui.engine.HOST_KEY_TAB { -1 } else { 0 }
+    if step == 0 { return }
+    if a.overlay is .Palette && a.hits.len() > 0 {
+        let n = a.hits.len()
+        a.picked = if step > 0 { (a.picked + 1) % n } else { (a.picked + n - 1) % n }
+        a.dirty = true
+    } else if a.overlay is .Usage {
+        a.range = if step > 0 { (a.range + 1) % 4 } else { (a.range + 3) % 4 }
+        a.dirty = true
+    } else if !a.overlay.shown() { find_step(mut a, step) }
+}
+
+priv fn find_step(mut a: App, by: i64) {
+    if a.focus_ix() is .Some(i) { a.panes[i].state.find_next(by) }
+    a.dirty = true
+}
+
+// Acciones
+
+pub fn copy(mut a: App, mut r: Rig) needs { Sys } {
+    let .Some(i) = a.focus_ix() else { return }
+    if a.panes[i].state.selection is .None { return }
+    let acts: Vec<ui.terminal.PaneAction> = []
+    let id = a.panes[i].id
+    a.panes[i].state.handle_input(.Copy, a.now, mut acts)
+    a.panes[i].state.selection = .None
+    a.panes[i].state.dirty = true
+    apply(mut a, mut r, id, move acts)
+    toast(mut a, "Copiado")
+}
+
+pub fn dismiss(mut a: App, mut r: Rig) needs { Sys } {
+    if a.overlay.shown() { a.overlay = .None; a.query = "" } else { close_find(mut a) }
+    relayout(mut a, mut r)
+}
+
+priv fn accept(mut a: App, mut r: Rig) needs { Sys } {
+    if a.overlay is .Usage { dismiss(mut a, mut r); return }
+    let was = move a.overlay
+    a.overlay = .None
+    let typed: str = a.query.trim().clone()
+    a.query = ""
+    match move was {
+        .Palette => {
+            if a.picked < a.hits.len() {
+                match a.hits[a.picked] {
+                    .Command(c) => run(mut a, mut r, a.commands[c].action),
+                    .Vein(n) => go_vein(mut a, mut r, n),
+                }
+            }
+        }
+        .Rename(id) => { if a.vein_ix(id) is .Some(v) { a.veins[v].name = move typed } }
+        .Paste { text, .. } => paste_now(mut a, mut r, text),
+        .ClosePane { pane, .. } => close_pane(mut a, mut r, pane),
+        .CloseVein { vein, .. } => close_vein(mut a, mut r, vein),
+        .Quit(_) => r.quit = true,
+        .None | .Usage => {}
+    }
+    relayout(mut a, mut r)
+}
+
+pub fn ask_quit(mut a: App, mut r: Rig) needs { Sys } {
+    let n: u64 = 0
+    for v in a.veins { if running_in(a, v.tree.leaves().view_of()) is .Some(_) { n += 1 } }
+    if n == 0 { r.quit = true; return }
+    a.overlay = .Quit(n)
+    relayout(mut a, mut r)
+}
+
+priv fn ask_close(mut a: App, mut r: Rig, vein: u64) needs { Sys } {
+    let .Some(v) = a.vein_ix(vein) else { return }
+    if running_in(a, a.veins[v].tree.leaves().view_of()) is .Some(running) {
+        a.overlay = .CloseVein { vein, running }
+        relayout(mut a, mut r)
+        return
+    }
+    close_vein(mut a, mut r, vein)
+}
+
+pub fn on_pending(mut a: App, mut r: Rig) needs { Sys } {
+    if a.pending.is_empty() { return }
+    let list = move a.pending
+    a.pending = []
+    for m in list {
+        match m {
+            .Do(act) => run(mut a, mut r, act),
+            .Select(i) => go_vein(mut a, mut r, i),
+            .Close(id) => ask_close(mut a, mut r, id),
+            .Pick(i) => { a.picked = i; accept(mut a, mut r) }
+            .Range(n) => { a.range = n; a.dirty = true }
+            .FindStep(n) => find_step(mut a, n),
+            .Accept => accept(mut a, mut r),
+            .Dismiss => dismiss(mut a, mut r),
+        }
+    }
+}
+
+priv fn split(mut a: App, mut r: Rig, dir: Dir) needs { Sys } {
+    let .Some(i) = a.focus_ix() else { return }
+    let at: Option<ui.Rect> = .None
+    for p in a.placed().panes { if p.pane == a.panes[i].id { at = .Some(p.rect) } }
+    let .Some(area) = at else { return }
+    let small = if dir is .Right { area.w < 240.0 } else { area.h < 120.0 }
+    if small { toast(mut a, "No entra otro panel acá"); return }
+    close_find(mut a)
+    let id = r.fresh_id()
+    let half = if dir is .Right { ui.Rect.new(0.0, 0.0, area.w / 2.0, area.h) } else { ui.Rect.new(0.0, 0.0, area.w, area.h / 2.0) }
+    spawn_pane(mut a, mut r, id, a.panes[i].shell, a.panes[i].cwd.clone(), half)
+    let _ = a.veins[a.active].tree.split(a.veins[a.active].focus, dir, id)
+    a.veins[a.active].focus = id
+    relayout(mut a, mut r)
+}
+
+priv fn zoom(mut a: App, mut r: Rig, to: f32) needs { Sys } {
+    a.font = std.f32.max(FONT_MIN, std.f32.min(FONT_MAX, to))
+    remeasure(mut a, r)
+    relayout(mut a, mut r)
+}
+
+pub fn run(mut a: App, mut r: Rig, act: Action) needs { Sys } {
+    let focus = a.focus_ix()
+    match act {
+        .NewVein => {
+            let shell = if focus is .Some(i) { a.panes[i].shell } else { a.shells[0].shell }
+            new_vein(mut a, mut r, shell, if focus is .Some(i) { a.panes[i].cwd.clone() } else { a.home.clone() })
+        }
+        .NewVeinIn(s) => {
+            // Una ruta de Linux no sirve para una shell de Windows, y al revés.
+            let cwd: str = if focus is .Some(i) && !(s is .Wsl) && !(a.panes[i].shell is .Wsl) { a.panes[i].cwd.clone() } else { a.home.clone() }
+            new_vein(mut a, mut r, s, cwd)
+        }
+        .CloseVein => { if a.active < a.veins.len() { ask_close(mut a, mut r, a.veins[a.active].id) } }
+        .RenameVein => {
+            if a.active < a.veins.len() {
+                close_find(mut a)
+                a.query = a.veins[a.active].name.clone()
+                a.overlay = .Rename(a.veins[a.active].id)
+                relayout(mut a, mut r)
+            }
+        }
+        .NextVein => go_vein(mut a, mut r, (a.active + 1) % a.veins.len()),
+        .PrevVein => go_vein(mut a, mut r, (a.active + a.veins.len() - 1) % a.veins.len()),
+        .GoVein(n) => go_vein(mut a, mut r, n),
+        .SplitRight => split(mut a, mut r, .Right),
+        .SplitDown => split(mut a, mut r, .Down),
+        .Focus(side) => {
+            if a.active < a.veins.len() && neighbor(a.placed().panes.view_of(), a.veins[a.active].focus, side) is .Some(to) {
+                close_find(mut a)
+                a.veins[a.active].focus = to
+                relayout(mut a, mut r)
+            }
+        }
+        .ClosePane => {
+            if focus is .Some(i) {
+                let id = a.panes[i].id
+                let one: [u64; 1] = [id]
+                if running_in(a, one[0..1]) is .Some(running) {
+                    a.overlay = .ClosePane { pane: id, running }
+                    relayout(mut a, mut r)
+                } else { close_pane(mut a, mut r, id) }
+            }
+        }
+        .Find => {
+            if a.find is .Some(_) { close_find(mut a) } else if focus is .Some(i) {
+                let acts: Vec<ui.terminal.PaneAction> = []
+                a.panes[i].state.handle_input(.OpenFind, a.now, mut acts)
+                set_find(mut a, "")
+            }
+        }
+        .Clear => {
+            if focus is .Some(i) {
+                a.panes[i].state.clear_scrollback()
+                a.dirty = true
+                // Ctrl+L le pide a la shell que limpie la pantalla y vuelva a escribir el prompt.
+                let raw: [u8; 1] = [12]
+                if !a.panes[i].act.running { clear_screen(mut a, mut r, i, raw[0..1]) }
+            }
+        }
+        .Copy => copy(mut a, mut r),
+        .Paste => paste(mut a, mut r),
+        .Sidebar => { a.sidebar = !a.sidebar; relayout(mut a, mut r) }
+        .Palette | .Usage => {
+            close_find(mut a)
+            a.query = ""
+            a.picked = 0
+            a.overlay = if act is .Usage { .Usage } else { .Palette }
+            a.refresh_hits()
+            relayout(mut a, mut r)
+        }
+        .ZoomIn => zoom(mut a, mut r, a.font + 1.0),
+        .ZoomOut => zoom(mut a, mut r, a.font - 1.0),
+        .ZoomReset => zoom(mut a, mut r, FONT_DEFAULT),
+        .OpenFolder => { if focus is .Some(i) { open_folder(mut a, a.panes[i].cwd.clone()) } }
+        .Quit => ask_quit(mut a, mut r),
+    }
+}
+
+/// cmd no entiende Ctrl+L, así que ahí se escribe `cls`.
+priv fn clear_screen(mut a: App, mut r: Rig, i: u64, ctrl_l: [u8]) needs { pty.PtySys, std.os.Libc, std.sys.Clock } {
+    let id = a.panes[i].id
+    if a.panes[i].shell is .Cmd {
+        if typed_command(a.panes[i].state.term).is_empty() { send(mut r, id, std.bytes.of_str("cls\r").view_of()) }
+        return
+    }
+    send(mut r, id, ctrl_l)
+}
