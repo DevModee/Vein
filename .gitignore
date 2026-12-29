@@ -1,0 +1,16 @@
+# privado / referencias ajenas
+PROMPT.md
+CLAUDE.md
+ROADMAP_*.md
+refs/
+logos/
+.env*
+*.db
+
+# salidas
+build/
+out/
+*.exe
+*.pdb
+*.log
+shots/

@@ -1,0 +1,32 @@
+/// Vein: terminal nativa y personal para Windows (`vein.main`, `namespace vein`).
+Package {
+    name: "vein"
+    version: "0.1.0"
+    toolchain: "0.0.25"
+    src: "src"
+    entry: "vein.main"
+    deps: [
+        Dep { name: "ui.terminal", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.tokens", source: .Blood }
+        Dep { name: "vt", source: .Blood }
+        Dep { name: "pty", source: .Blood, allow_ffi: true }
+    ]
+    grants: [
+        Grant { via: ["ui.terminal", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Grant { via: ["ui.terminal", "http", "schedule"], caps: [.Clock] }
+        Grant { via: ["ui.terminal", "http", "tls"], caps: [.Fs] }
+        Grant { via: ["ui.terminal", "http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+    // Subsistema GUI: la app abre sin ventana de consola.
+    ffi: Ffi {
+        windows: Link { ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
+    }
+    windows: Windows {
+        icon: "brand/vein.ico"
+        product: "Vein"
+        description: "Vein"
+        copyright: "DevModee"
+    }
+}
