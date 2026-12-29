@@ -55,7 +55,7 @@ test "una pregunta en pantalla espera, un comando mudo sigue trabajando" {
 }
 
 test "duraciones legibles" {
-    assert took(4 * S) == "4 s"
-    assert took(125 * S) == "2 min 5 s"
-    assert took(3_780 * S) == "1 h 3 min"
+    assert brief(4 * S) == "4 s"
+    assert brief(125 * S) == "2 min"
+    assert brief(3_780 * S) == "1 h"
 }

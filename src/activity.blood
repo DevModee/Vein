@@ -107,14 +107,8 @@ pub fn clean_title(title: str) -> str {
     t
 }
 
-/// "4 s", "2 min 5 s", "1 h 3 min".
-pub fn took(ns: u64) -> str {
+/// "4 s", "2 min", "1 h".
+pub fn brief(ns: u64) -> str {
     let s = ns / 1_000_000_000
-    if s < 60 { return "$s s" }
-    let m = s / 60
-    if m < 60 {
-        let rest = s % 60
-        return if rest == 0 { "$m min" } else { "$m min $rest s" }
-    }
-    "${m / 60} h ${m % 60} min"
+    if s < 60 { "$s s" } else if s < 3600 { "${s / 60} min" } else { "${s / 3600} h" }
 }
