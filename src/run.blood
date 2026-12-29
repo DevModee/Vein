@@ -1,0 +1,375 @@
+/// Todo lo que toca el mundo: procesos, ventana, portapapeles y archivos.
+namespace vein
+
+/// Servicios que usa la app.
+pub bundle Sys = {
+    ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, pty.PtySys, std.os.Libc,
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live,
+}
+
+/// Un proceso vivo conectado a un panel.
+pub struct Link {
+    pub pane: u64,
+    pub tty: ui.terminal.LocalSession,
+}
+
+pub struct Rig {
+    pub sh: ui.Window,
+    pub scene: ui.Scene<Msg>,
+    pub links: Vec<Link>,
+    pub rx: std.bytes.Bytes,
+    pub keys: ui.terminal.InputTracker,
+    pub hooks: str,
+    pub wslenv: str,
+    pub next_id: u64,
+    pub px: f32,
+    pub py: f32,
+    /// Panel que capturó el mouse al apretar un botón.
+    pub grab: Option<u64>,
+    pub drag: Option<Divider>,
+    pub last_io: u64,
+    pub ime: Option<ui.Rect>,
+    pub title: str,
+    pub quit: bool,
+}
+
+priv const READ_BUDGET: u64 = 1_048_576
+
+pub fn Rig.fresh_id(mut r: Rig) -> u64 {
+    r.next_id += 1
+    r.next_id
+}
+
+priv fn link_ix(r: Rig, pane: u64) -> Option<u64> {
+    for i in 0..r.links.len() { if r.links[i].pane == pane { return .Some(i) } }
+    .None
+}
+
+pub fn send(mut r: Rig, pane: u64, bytes: [u8]) needs { pty.PtySys, std.os.Libc, std.sys.Clock } {
+    let .Some(i) = link_ix(r, pane) else { return }
+    r.last_io = std.sys.Clock.now()
+    // Si la cola de 4 MiB está llena se descarta lo que no entra; un error de escritura
+    // aparece después como fin de la lectura.
+    let _ = try { r.links[i].tty.send(bytes)? } catch { std.sys.IoError { .. } => 0u64 }
+}
+
+/// Mide la celda de la fuente mono y la ajusta al píxel, así las líneas de caja no dejan cortes.
+pub fn measure(sh: ui.Window, faces: Faces, size: f32) -> ui.terminal.CellMetrics needs { ui.WindowHost } {
+    let d = ui.terminal.CellMetrics.default_mono()
+    let backing: f32 = match sh.window_display() { .Some(m) => m.scale, .None => 1.0 }
+    let scale = std.f32.max(0.5, backing * sh.ui_scale())
+    let sample = sh.measure_text("MMMMMMMMMM", size, faces.mono, "")
+    let cell_w = if std.f32.is_finite(sample) && sample > 10.0 { sample / 10.0 } else { d.cell_w }
+    let out = ui.terminal.CellMetrics { cell_w, scale_factor: scale, pad_x: 12.0, pad_y: 8.0, ..d }
+    if sh.font_metrics(size, faces.mono) is .Some(fm) && fm.valid() {
+        out.cell_h = std.f32.ceil(fm.line_h() * 1.08 * scale) / scale
+        out.ascent = fm.ascent
+        out.descent = fm.descent
+    }
+    out
+}
+
+/// Fuente de la terminal: Cascadia Mono, y si falta la mono del sistema.
+pub fn bind_faces(mut sh: ui.Window) -> Faces needs { ui.WindowHost } {
+    let f = Faces {}
+    let families: [str; 5] = ["Cascadia Mono", "Consolas", "SF Mono", "Menlo", "DejaVu Sans Mono"]
+    for name in families {
+        if sh.font(ui.FACE_MONO, name, 0) {
+            if sh.font(ui.FACE_USER, name, 3) { f.bold = ui.FACE_USER }
+            break
+        }
+    }
+    for name in ["Cascadia-Mono-Italic", "CascadiaMono-Italic", "Consolas-Italic", "SFMono-RegularItalic", "Menlo-Italic", "DejaVuSansMono-Oblique"] {
+        if sh.font(ui.FACE_USER + 1, name, 0) { f.italic = ui.FACE_USER + 1; break }
+    }
+    for name in ["Cascadia-Mono-Bold-Italic", "CascadiaMono-BoldItalic", "Consolas-BoldItalic", "SFMono-BoldItalic", "Menlo-BoldItalic", "DejaVuSansMono-BoldOblique"] {
+        if sh.font(ui.FACE_USER + 2, name, 0) { f.bold_italic = ui.FACE_USER + 2; break }
+    }
+    f
+}
+
+priv fn usable_dir(path: str) -> bool needs { std.sys.Fs } {
+    if path.is_empty() { return false }
+    (std.sys.Fs.stat(path) catch { _ => return false }).kind is .Dir
+}
+
+/// Crea el panel y lanza su shell en `cwd`; si la carpeta ya no existe, en la personal.
+pub fn spawn_pane(mut a: App, mut r: Rig, id: u64, shell: Shell, cwd: str, area: ui.Rect) needs { Sys } {
+    let size = a.metrics.grid_for(area.w, area.h)
+    let state = ui.terminal.PaneState.with_scrollback(size.rows, size.cols, .Dark, 20_000, ui.terminal.HostPlatform.current())
+    state.set_metrics(a.metrics, a.font)
+    state.set_custom_theme(terminal_theme(), .Dark)
+    state.mono_face = a.faces.mono
+    state.bold_face = a.faces.bold
+    state.italic_face = a.faces.italic
+    state.bold_italic_face = a.faces.bold_italic
+    state.color_emoji_icons = r.sh.has_cap(ui.CAP_ICONS)
+    let program = shell.tag()
+    for s in a.shells { if s.shell == shell { program = s.program.clone() } }
+    let remote = shell is .Wsl && cwd.starts_with("/")
+    let dir: str = if usable_dir(cwd) { cwd.clone() } else { a.home.clone() }
+    let l = launch_for(shell, program, if remote { cwd } else { dir }, r.hooks, r.wslenv)
+    l.env.push(("TERM_PROGRAM", "vein"))
+    let act = Activity {}
+    let started: Result<ui.terminal.LocalSession, std.sys.IoError> = try {
+        .Ok(ui.terminal.LocalSession.spawn_with_env(l.program, l.args.view_of(), dir, size, l.env.view_of())?)
+    } catch { e => .Err(e) }
+    match move started {
+        .Ok(tty) => r.links.push(Link { pane: id, tty: move tty }),
+        .Err(_) => {
+            act.ended = true
+            let none: Vec<ui.terminal.PaneAction> = []
+            state.feed(std.bytes.of_str("\x1b[31mNo se pudo abrir ${shell.label()}.\x1b[0m\r\nCtrl+Shift+W cierra este panel.\r\n").view_of(), a.now, mut none)
+        }
+    }
+    a.panes.push(Pane {
+        id, shell, state: move state, act, scan: MarkScan.new(),
+        cwd: if remote { cwd.clone() } else { move dir }, title: "", command: "",
+    })
+    a.dirty = true
+}
+
+priv fn kill_link(mut r: Rig, pane: u64) needs { pty.PtySys, std.os.Libc } {
+    let .Some(i) = link_ix(r, pane) else { return }
+    if (try r.links.swap_remove(i)).ok() is .Some(link) {
+        let Link { tty, .. } = move link
+        let _ = tty.kill_and_close()
+    }
+}
+
+priv fn drop_pane(mut a: App, mut r: Rig, id: u64) needs { Sys } {
+    kill_link(mut r, id)
+    if a.pane_ix(id) is .Some(i) {
+        a.panes[i].state.release_gpu_media(mut r.sh)
+        let _ = try a.panes.remove(i)
+    }
+    if r.grab == .Some(id) { r.grab = .None }
+}
+
+/// Aplica tamaños y foco a los paneles visibles.
+pub fn relayout(mut a: App, mut r: Rig) needs { Sys } {
+    let placed = a.placed()
+    let many = placed.panes.len() > 1
+    let focus: u64 = if a.active < a.veins.len() { a.veins[a.active].focus } else { 0 }
+    for p in placed.panes {
+        let .Some(i) = a.pane_ix(p.pane) else { continue }
+        let acts: Vec<ui.terminal.PaneAction> = []
+        a.panes[i].state.handle_input(.Resize { width_pt: p.rect.w, height_pt: p.rect.h }, a.now, mut acts)
+        let on = a.focused && p.pane == focus && !a.overlay.shown()
+        if a.panes[i].state.focused != on { a.panes[i].state.handle_input(.Focus(on), a.now, mut acts) }
+        a.panes[i].state.dim_alpha = if many && p.pane != focus { 0.45 } else { 0.0 }
+        apply(mut a, mut r, p.pane, move acts)
+    }
+    a.dirty = true
+}
+
+pub fn toast(mut a: App, text: str) {
+    a.toast = text.clone()
+    a.toast_until = a.now + 2_500_000_000
+    a.dirty = true
+}
+
+/// Ejecuta lo que pidió el emulador de un panel.
+pub fn apply(mut a: App, mut r: Rig, pane: u64, move acts: Vec<ui.terminal.PaneAction>) needs { Sys } {
+    for act in move acts {
+        match move act {
+            .SendBytes(b) => send(mut r, pane, b.view_of()),
+            .ResizePty { size, pixels } => {
+                if link_ix(r, pane) is .Some(i) {
+                    let _ = try { r.links[i].tty.resize(size, pixels)?; true } catch { std.sys.IoError { .. } => false }
+                }
+            }
+            .CopyText(t) => { let _ = r.sh.clipboard_write(t) }
+            .RequestPaste => paste(mut a, mut r),
+            .OpenLink(t) => open_link(mut a, t),
+            .Bell => { if a.pane_ix(pane) is .Some(i) { a.panes[i].act.on_notice() } }
+            .TitleChanged(t) => {
+                if a.pane_ix(pane) is .Some(i) {
+                    a.panes[i].act.hint = title_hint(t)
+                    a.panes[i].title = if a.panes[i].act.running { clean_title(t) } else { "" }
+                    a.dirty = true
+                }
+            }
+            .CwdChanged(c) => {
+                if a.pane_ix(pane) is .Some(i) { a.panes[i].cwd = move c; a.dirty = true }
+            }
+            .OscExt(ev) => osc(mut a, r, pane, ev),
+            .TmuxControl(_) => {}
+        }
+    }
+}
+
+priv fn osc(mut a: App, r: Rig, pane: u64, ev: vt.OscExtEvent) needs { ui.WindowHost } {
+    match ev {
+        .Notification { .. } | .KittyNotification { .. } => {
+            if a.pane_ix(pane) is .Some(i) { a.panes[i].act.on_notice() }
+        }
+        // Un programa puede escribir el portapapeles, nunca leerlo.
+        .Clipboard { data: .Some(b64), .. } => {
+            let raw = try { std.enc.base64_decode_vec(b64.view_of(), .Standard)? } catch { _ => Vec.new<u8>() }
+            let text = std.bytes.to_str(raw.view_of()) ?? ""
+            if !text.is_empty() { let _ = r.sh.clipboard_write(text) }
+        }
+        _ => {}
+    }
+}
+
+priv fn open_link(mut a: App, t: ui.terminal.LinkTarget) needs { ui.desktop.Host } {
+    let ok = try {
+        match t {
+            .Url(u) => ui.desktop.open_url(u)?,
+            .File { path, .. } => ui.desktop.reveal_file(path)?,
+        }
+        true
+    } catch { _ => false }
+    if !ok { toast(mut a, "No se pudo abrir el enlace") }
+}
+
+pub fn open_folder(mut a: App, path: str) needs { ui.desktop.Host } {
+    let ok = try { ui.desktop.reveal_file(path)?; true } catch { _ => false }
+    if !ok { toast(mut a, "No se pudo abrir la carpeta") }
+}
+
+/// Pega el portapapeles. Si son varias líneas y el programa las ejecutaría de una, pregunta.
+pub fn paste(mut a: App, mut r: Rig) needs { Sys } {
+    let .Some(i) = a.focus_ix() else { return }
+    let text = r.sh.clipboard_read() ?? ""
+    if text.is_empty() {
+        // Sin texto (una imagen, por ejemplo) la tecla es del programa.
+        let raw: [u8; 1] = [22]
+        send(mut r, a.panes[i].id, raw[0..1])
+        return
+    }
+    let lines: u64 = 1
+    let body: str = text.trim_end().clone()
+    for c in body.chars() { if c == 10 { lines += 1 } }
+    if lines > 1 && !a.panes[i].state.term.modes().bracketed_paste {
+        a.overlay = .Paste { text: move text, lines }
+        relayout(mut a, mut r)
+        return
+    }
+    paste_now(mut a, mut r, text)
+}
+
+pub fn paste_now(mut a: App, mut r: Rig, text: str) needs { pty.PtySys, std.os.Libc, std.sys.Clock } {
+    let .Some(i) = a.focus_ix() else { return }
+    let bytes = a.panes[i].state.term.encode_paste(text)
+    a.panes[i].act.on_input()
+    let id = a.panes[i].id
+    send(mut r, id, bytes.view_of())
+}
+
+/// Lee lo que haya en cada proceso y lo pasa a su panel.
+pub fn pump(mut a: App, mut r: Rig) needs { Sys } {
+    let i: u64 = 0
+    while i < r.links.len() {
+        let id = r.links[i].pane
+        if r.links[i].tty.has_pending_tx() {
+            let _ = try { r.links[i].tty.flush_tx()? } catch { std.sys.IoError { .. } => 0u64 }
+        }
+        r.rx.clear()
+        let closed = false
+        while r.rx.len() < READ_BUDGET {
+            let got = try { r.links[i].tty.poll_read(mut r.rx)? } catch { std.sys.IoError { .. } => ui.terminal.PollRead.Eof }
+            if got is .Pending { break }
+            if got is .Eof { closed = true; break }
+        }
+        let .Some(p) = a.pane_ix(id) else { i += 1; continue }
+        if r.rx.len() > 0 {
+            r.last_io = a.now
+            let acts: Vec<ui.terminal.PaneAction> = []
+            a.panes[p].state.feed_deferred(r.rx.view_of(), a.now, mut acts)
+            let marks: Vec<Mark> = []
+            feed_marks(mut a.panes[p].scan, r.rx.view_of(), mut marks)
+            let was = a.panes[p].act.running
+            for m in marks { a.panes[p].act.on_mark(m, a.now) }
+            a.panes[p].act.last_out_ns = a.now
+            a.panes[p].act.full_screen = a.panes[p].state.term.is_alt_screen()
+            if a.panes[p].act.running && a.panes[p].command.is_empty() {
+                a.panes[p].command = typed_command(a.panes[p].state.term)
+            } else if !a.panes[p].act.running {
+                a.panes[p].command = ""
+                a.panes[p].title = ""
+            }
+            if was != a.panes[p].act.running { a.dirty = true }
+            if seen(a, id) && !a.panes[p].act.running { a.panes[p].act.unseen = false }
+            apply(mut a, mut r, id, move acts)
+        }
+        if closed { on_exit(mut a, mut r, id) }
+        if link_ix(r, id) == .Some(i) { i += 1 }
+    }
+}
+
+/// Verdadero si el usuario tiene ese panel a la vista.
+priv fn seen(a: App, pane: u64) -> bool {
+    a.focused && a.active < a.veins.len() && a.veins[a.active].tree.contains(pane)
+}
+
+priv fn on_exit(mut a: App, mut r: Rig, id: u64) needs { Sys } {
+    let .Some(i) = link_ix(r, id) else { return }
+    let code: u32 = 0
+    if (try r.links.swap_remove(i)).ok() is .Some(link) {
+        let Link { tty, .. } = move link
+        if tty.close() is .Exited(c) { code = c }
+    }
+    let .Some(p) = a.pane_ix(id) else { return }
+    if code == 0 {
+        close_pane(mut a, mut r, id)
+        return
+    }
+    a.panes[p].act.ended = true
+    let none: Vec<ui.terminal.PaneAction> = []
+    a.panes[p].state.feed(std.bytes.of_str("\r\n\x1b[31mEl proceso terminó con código $code.\x1b[0m Enter cierra el panel.\r\n").view_of(), a.now, mut none)
+    a.dirty = true
+}
+
+pub fn close_pane(mut a: App, mut r: Rig, id: u64) needs { Sys } {
+    for v in 0..a.veins.len() {
+        if !a.veins[v].tree.contains(id) { continue }
+        if !a.veins[v].tree.remove(id) {
+            close_vein(mut a, mut r, a.veins[v].id)
+            return
+        }
+        if a.veins[v].focus == id { a.veins[v].focus = a.veins[v].tree.leaves()[0] }
+        break
+    }
+    drop_pane(mut a, mut r, id)
+    relayout(mut a, mut r)
+}
+
+pub fn close_vein(mut a: App, mut r: Rig, id: u64) needs { Sys } {
+    let .Some(v) = a.vein_ix(id) else { return }
+    for pane in a.veins[v].tree.leaves() { drop_pane(mut a, mut r, pane) }
+    let _ = try a.veins.remove(v)
+    if a.veins.len() == 0 { r.quit = true; return }
+    if a.active > v || a.active >= a.veins.len() { a.active -= 1 }
+    relayout(mut a, mut r)
+}
+
+pub fn new_vein(mut a: App, mut r: Rig, shell: Shell, cwd: str) needs { Sys } {
+    let pane = r.fresh_id()
+    let id = r.fresh_id()
+    spawn_pane(mut a, mut r, pane, shell, cwd, a.body())
+    a.veins.push(Vein { id, name: "", tree: Tree.single(pane), focus: pane })
+    go_vein(mut a, mut r, a.veins.len() - 1)
+}
+
+pub fn go_vein(mut a: App, mut r: Rig, at: u64) needs { Sys } {
+    if at >= a.veins.len() { return }
+    a.active = at
+    a.find = .None
+    for id in a.veins[at].tree.leaves() {
+        if a.pane_ix(id) is .Some(i) { a.panes[i].act.unseen = false }
+    }
+    relayout(mut a, mut r)
+}
+
+/// Comando que corre en la vena, o en el panel si se da uno, para preguntar antes de cerrar.
+pub fn running_in(a: App, ids: [u64]) -> Option<str> {
+    for id in ids {
+        if a.pane_ix(id) is .Some(i) && !a.panes[i].act.ended && !(a.panes[i].act.pulse(a.now) is .Idle) {
+            return .Some(if a.panes[i].command.is_empty() { "un programa" } else { a.panes[i].command.clone() })
+        }
+    }
+    .None
+}
