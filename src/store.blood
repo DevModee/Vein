@@ -1,0 +1,102 @@
+/// Sesión guardada: venas, divisiones y carpetas. Nunca guarda la salida ni los comandos.
+namespace vein
+
+@derive(std.Json, Eq, Show)
+pub struct SavedPane { pub id: u64, pub shell: str, pub cwd: str }
+
+@derive(std.Json, Eq, Show)
+pub struct SavedNode {
+    /// "panel", "derecha" o "abajo".
+    pub kind: str,
+    pub pane: u64,
+    pub ratio: f64,
+    pub a: u64,
+    pub b: u64,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct SavedVein { pub id: u64, pub name: str, pub focus: u64, pub root: u64, pub nodes: Vec<SavedNode> }
+
+@derive(std.Json, Eq, Show)
+pub struct Saved {
+    pub version: u64,
+    pub active: u64,
+    pub sidebar: bool,
+    pub font: f64,
+    pub width: f64,
+    pub height: f64,
+    pub veins: Vec<SavedVein>,
+    pub panes: Vec<SavedPane>,
+}
+
+priv fn save_node(n: Node) -> SavedNode {
+    match n {
+        .Leaf(pane) => SavedNode { kind: "panel", pane, ratio: 0.0, a: 0, b: 0 },
+        .Split { dir, ratio, a, b } => SavedNode {
+            kind: if dir is .Right { "derecha" } else { "abajo" }, pane: 0, ratio: ratio.to_f64(), a, b,
+        },
+    }
+}
+
+pub fn snapshot(a: App) -> Saved {
+    let veins: Vec<SavedVein> = []
+    for v in a.veins {
+        let nodes: Vec<SavedNode> = []
+        for n in v.tree.nodes { nodes.push(save_node(n)) }
+        veins.push(SavedVein { id: v.id, name: v.name.clone(), focus: v.focus, root: v.tree.root, nodes: move nodes })
+    }
+    let panes: Vec<SavedPane> = []
+    for p in a.panes { panes.push(SavedPane { id: p.id, shell: p.shell.tag(), cwd: p.cwd.clone() }) }
+    Saved {
+        version: 1, active: a.active, sidebar: a.sidebar, font: a.font.to_f64(),
+        width: a.win_w.to_f64(), height: a.win_h.to_f64(), veins: move veins, panes: move panes,
+    }
+}
+
+/// Arma el árbol de una vena guardada. `.None` si el archivo está roto o apunta a algo que no existe.
+pub fn load_tree(v: SavedVein, panes: [SavedPane]) -> Option<Tree> {
+    let nodes: Vec<Node> = []
+    for n in v.nodes {
+        if n.kind == "panel" { nodes.push(.Leaf(n.pane)); continue }
+        if n.kind != "derecha" && n.kind != "abajo" { return .None }
+        if n.a >= v.nodes.len() || n.b >= v.nodes.len() { return .None }
+        if !(n.ratio >= 0.05 && n.ratio <= 0.95) { return .None }
+        nodes.push(.Split { dir: if n.kind == "derecha" { .Right } else { .Down }, ratio: n.ratio.to_f32(), a: n.a, b: n.b })
+    }
+    // Recorre el árbol contando: si visita más nodos de los que hay, tiene un ciclo.
+    if v.root >= nodes.len() { return .None }
+    let left: Vec<u64> = [v.root]
+    let seen: Vec<u64> = []
+    let steps: u64 = 0
+    while (try left.pop()).ok() is .Some(at) {
+        steps += 1
+        if steps > nodes.len() { return .None }
+        match nodes[at] {
+            .Leaf(pane) => {
+                let known = false
+                for p in panes { if p.id == pane { known = true } }
+                if !known || seen.contains(pane) { return .None }
+                seen.push(pane)
+            }
+            .Split { a, b, .. } => { left.push(a); left.push(b) }
+        }
+    }
+    if !seen.contains(v.focus) { return .None }
+    .Some(Tree { nodes: move nodes, root: v.root })
+}
+
+pub fn load(path: str) -> Option<Saved> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) catch { _ => return .None }
+    let s = std.json.decode<Saved>(text) catch { _ => return .None }
+    if s.version != 1 || s.veins.is_empty() { return .None }
+    .Some(move s)
+}
+
+/// Escribe en un archivo aparte y lo renombra, así un corte no deja la sesión por la mitad.
+pub fn store(path: str, text: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.write("$path.tmp", std.bytes.of_str(text))?
+        std.sys.Fs.rename("$path.tmp", path)?
+        true
+    } catch { _ => false }
+}
