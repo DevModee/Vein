@@ -119,6 +119,45 @@ pub fn action_for(code: i32, shift: bool, alt: bool, ctrl: bool) -> Option<Actio
     .None
 }
 
+/// Lo mismo en macOS, donde los atajos de ventana van con Cmd y Ctrl queda para la terminal.
+pub fn mac_action_for(code: i32, shift: bool, alt: bool, ctrl: bool, cmd: bool) -> Option<Action> {
+    if ctrl && !cmd && code == ui.engine.HOST_KEY_TAB { return .Some(if shift { .PrevVein } else { .NextVein }) }
+    if !cmd || ctrl { return .None }
+    if alt {
+        if code == ui.engine.HOST_KEY_LEFT { return .Some(.Focus(.Left)) }
+        if code == ui.engine.HOST_KEY_RIGHT { return .Some(.Focus(.Right)) }
+        if code == ui.engine.HOST_KEY_UP { return .Some(.Focus(.Up)) }
+        if code == ui.engine.HOST_KEY_DOWN { return .Some(.Focus(.Down)) }
+        return .None
+    }
+    let c = letter(code)
+    if c == '+' || c == '=' { return .Some(.ZoomIn) }
+    if c == '-' || c == '_' { return .Some(.ZoomOut) }
+    if shift { return match c { 'p' => .Some(.Palette), 'd' => .Some(.SplitDown), 'r' => .Some(.RenameVein), 'w' => .Some(.CloseVein), _ => .None } }
+    if c == '0' { return .Some(.ZoomReset) }
+    if c >= '1' && c <= '9' { return .Some(.GoVein((c - '1').to_u64())) }
+    match c {
+        't' => .Some(.NewVein), 'w' => .Some(.ClosePane), 'd' => .Some(.SplitRight), 'f' => .Some(.Find),
+        'b' => .Some(.Sidebar), 'u' => .Some(.Usage), 'k' => .Some(.Clear), 'c' => .Some(.Copy),
+        'v' => .Some(.Paste), 'q' => .Some(.Quit), _ => .None,
+    }
+}
+
+priv fn mac_keys(action: Action) -> str {
+    match action {
+        .NewVein => "⌘T", .SplitRight => "⌘D", .SplitDown => "⇧⌘D", .Find => "⌘F", .Usage => "⌘U", .Sidebar => "⌘B",
+        .RenameVein => "⇧⌘R", .Clear => "⌘K", .Copy => "⌘C", .Paste => "⌘V", .NextVein => "⌃⇥", .PrevVein => "⌃⇧⇥",
+        .Focus(.Left) => "⌥⌘←", .Focus(.Right) => "⌥⌘→", .Focus(.Up) => "⌥⌘↑", .Focus(.Down) => "⌥⌘↓",
+        .ZoomIn => "⌘+", .ZoomOut => "⌘-", .ZoomReset => "⌘0", .ClosePane => "⌘W", .CloseVein => "⇧⌘W",
+        .Palette => "⇧⌘P", .Quit => "⌘Q", _ => "",
+    }
+}
+
+/// Cambia los atajos que se muestran por los de macOS.
+pub fn use_mac_keys(mut list: Vec<Command>) {
+    for i in 0..list.len() { list[i].keys = mac_keys(list[i].action).clone() }
+}
+
 /// Minúsculas y sin tildes, para que "tamano" encuentre "Tamaño".
 pub fn fold(s: str) -> str {
     let out: str = ""
