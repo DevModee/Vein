@@ -121,6 +121,9 @@ pub struct App {
     pub dirs: Vec<str>,
     pub dirs_for: str,
     pub overlay: Overlay,
+    /// Última vista de ventana completa: es la que se desvanece al cerrar.
+    pub usage_last: bool,
+    pub glide: Glide,
     /// Texto de la paleta o del campo de renombrar.
     pub query: str,
     pub picked: u64,

@@ -8,25 +8,43 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
     let root = v.style(ui.Style { bg: .Some(ink(a.look.bg)), color: .Some(ink(a.look.text)), font: ui.Font.sized(FONT_UI, UI_REGULAR) })
     v.stack("root", ui.Box { style: root, w: .Fill, h: .Fill }) { mut v =>
         draw_top(a, mut v)
-        if a.sidebar_shown() { draw_sidebar(a, mut v) }
+        let open = a.side_open()
+        if open > 0.0 {
+            // La barra queda quieta y se va tapando: así el texto no se deforma.
+            let st = v.style(ui.Style { clip_children: true })
+            v.col("side_clip", ui.Box { style: st, w: .Fixed { pt: a.side_w() * open }, h: .Fill }) { mut v => draw_sidebar(a, mut v) }
+        }
         draw_toggle(a, mut v)
         draw_body(a, mut v)
         draw_find(a, mut v)
         draw_toast(a, mut v)
+        let full = a.overlay is .Usage | .Settings
+        let lit = draw_shade(a, mut v, a.overlay.shown() && !full)
+        let seen = soft(a, mut v, "full", if full { 1.0 } else { 0.0 })
+        if seen > 0.0 {
+            // Primero se apaga lo de atrás y después se destapa la vista: así los textos no se mezclan.
+            let half: f32 = 0.4
+            if seen >= half { if a.usage_last { draw_usage(a, mut v) } else { draw_settings(a, mut v) } }
+            let dark = if seen < half { seen / half } else { (1.0 - seen) / (1.0 - half) }
+            if dark > 0.0 {
+                let veil = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(a.look.bg, dark)), overlay: true, blocks_input: false })
+                v.rect("veil", ui.Box { style: veil, w: .Fill, h: .Fill })
+                v.decorative()
+            }
+        }
         match a.overlay {
             .None => {}
-            .Palette => draw_palette(a, mut v, a.t("Search a command or a vein"), a.t("No command with that name")),
-            .Closed => draw_palette(a, mut v, a.t("Reopen a closed vein"), a.t("No closed veins")),
-            .Folder => draw_palette(a, mut v, a.t("Folder for the new vein"), a.t("That folder does not exist")),
-            .Usage => draw_usage(a, mut v),
-            .Settings => draw_settings(a, mut v),
-            .Reset => draw_confirm(a, mut v, a.t("Reset every setting?"), a.t("Themes, colors, fonts and shortcuts go back to how they came."), "", a.t("Reset")),
-            .Rename(_) => draw_rename(a, mut v),
-            .Paste { text, lines } => draw_confirm(a, mut v, a.t1("Paste {} lines?", "$lines"),
+            .Palette => draw_palette(a, mut v, lit, a.t("Search a command or a vein"), a.t("No command with that name")),
+            .Closed => draw_palette(a, mut v, lit, a.t("Reopen a closed vein"), a.t("No closed veins")),
+            .Folder => draw_palette(a, mut v, lit, a.t("Folder for the new vein"), a.t("That folder does not exist")),
+            .Usage | .Settings => {}
+            .Reset => draw_confirm(a, mut v, lit, a.t("Reset every setting?"), a.t("Themes, colors, fonts and shortcuts go back to how they came."), "", a.t("Reset")),
+            .Rename(_) => draw_rename(a, mut v, lit),
+            .Paste { text, lines } => draw_confirm(a, mut v, lit, a.t1("Paste {} lines?", "$lines"),
                 a.t("This shell runs each line as soon as it gets it."), preview(text), a.t("Paste")),
-            .ClosePane { running, .. } => draw_confirm(a, mut v, a.t("Close this pane?"), a.t("Still running:"), running, a.t("Close")),
-            .CloseVein { running, .. } => draw_confirm(a, mut v, a.t("Close this vein?"), a.t("Still running:"), running, a.t("Close")),
-            .Quit(n) => draw_confirm(a, mut v, a.t("Quit Vein?"),
+            .ClosePane { running, .. } => draw_confirm(a, mut v, lit, a.t("Close this pane?"), a.t("Still running:"), running, a.t("Close")),
+            .CloseVein { running, .. } => draw_confirm(a, mut v, lit, a.t("Close this vein?"), a.t("Still running:"), running, a.t("Close")),
+            .Quit(n) => draw_confirm(a, mut v, lit, a.t("Quit Vein?"),
                 if n == 1 { a.t("One vein is still working and will be stopped.") } else { a.t1("{} veins are still working and will be stopped.", "$n") }, "", a.t("Quit")),
         }
     }
@@ -136,14 +154,32 @@ priv fn draw_top(a: App, mut v: ui.View<Msg>) {
     let back = v.style(ui.Style { bg: .Some(ink(a.look.surface)) })
     // Llega más abajo que la barra para que se vea detrás de las esquinas redondeadas.
     v.rect("top", ui.Box { style: back, w: .Fill, h: .Fixed { pt: TOP_H + a.look.r_pane } })
+    let from = tabs_from(a, t)
+    let count = soft(a, mut v, "tabs", t.count.to_f32())
+    let first = soft(a, mut v, "first", t.first.to_f32())
+    // En el camino nunca pisan los botones de la derecha.
+    let w = std.f32.min(soft(a, mut v, "tab_w", t.tab_w), (t.usage_x - from - BUTTON_W - 14.0) / std.f32.max(1.0, count))
     for i in t.first..std.num.min(a.veins.len(), t.first + t.count) {
-        let x = t.x + (i - t.first).to_f32() * t.tab_w
-        place_at(mut v, "tab${a.veins[i].id}", ui.Rect.new(x, 0.0, t.tab_w, TOP_H)) { mut v => draw_tab(a, mut v, i, t.tab_w) }
+        let at = soft(a, mut v, "tab_at${a.veins[i].id}", i.to_f32()) - first
+        // La última crece desde cero en el lugar que le van dejando las otras.
+        let cut = w * std.f32.max(0.0, std.f32.min(1.0, count - at))
+        place_at(mut v, "tab${a.veins[i].id}", ui.Rect.new(from + at * w, 0.0, cut, TOP_H)) { mut v =>
+            let st = v.style(ui.Style { clip_children: true })
+            v.col("cut", ui.Box { style: st, w: .Fill, h: .Fill }) { mut v =>
+                v.col("in", ui.Box { w: .Fixed { pt: w }, h: .Fill }) { mut v => draw_tab(a, mut v, i, w) }
+            }
+        }
     }
-    button_at(a, mut v, "add", t.add_x, "plus", a.t("New vein"), .NewVein)
+    button_at(a, mut v, "add", from + count * w + 6.0, "plus", a.t("New vein"), .NewVein)
     glyph_at(a, mut v, "usage", t.usage_x, .Pulse, a.t("Agent usage"), .Usage)
     button_at(a, mut v, "gear", t.gear_x, "gearshape", a.t("Settings"), .Settings)
     button_at(a, mut v, "menu", t.menu_x, "ellipsis", a.t("Commands"), .Palette)
+}
+
+/// Dónde empiezan las pestañas mientras la barra lateral se abre o se cierra.
+priv fn tabs_from(a: App, t: TopBar) -> f32 {
+    let closed = t.toggle_x + BUTTON_W + 6.0
+    closed + (a.side_w() - closed) * a.side_open()
 }
 
 priv fn draw_tab(a: App, mut v: ui.View<Msg>, i: u64, w: f32) {
@@ -179,12 +215,14 @@ priv fn draw_body(a: App, mut v: ui.View<Msg>) {
     let placed = a.placed()
     // La pestaña activa se une al panel, así que ahí la esquina queda recta.
     let t = a.top_bar(std.os.target())
-    let tl: f32 = if a.active == t.first && t.x == body.x { 0.0 } else { a.look.r_pane }
-    for p in placed.panes {
+    let tl: f32 = if a.active == t.first { std.f32.min(a.look.r_pane, tabs_from(a, t) - a.side_w() * a.side_open()) } else { a.look.r_pane }
+    let seen = a.seen()
+    for n in 0..placed.panes.len() {
+        let p = placed.panes[n]
         let .Some(i) = a.pane_ix(p.pane) else { continue }
         let top = p.rect.y <= body.y
         let radii = ui.CornerRadii.new(if top && p.rect.x <= body.x { tl } else { 0.0 }, if top && p.rect.right() >= body.right() - 0.5 { a.look.r_pane } else { 0.0 }, 0.0, 0.0)
-        place_at(mut v, "pane${p.pane}", p.rect) { mut v =>
+        place_at(mut v, "pane${p.pane}", seen.panes[n].rect) { mut v =>
             let st = v.style(ui.Style { bg: .Some(ink(a.look.bg)), radii: .Some(radii), clip_children: true })
             v.stack("box", ui.Box { style: st, w: .Fill, h: .Fill }) { mut v =>
                 ui.terminal.view_pane(a.panes[i].state, mut v)
@@ -194,7 +232,7 @@ priv fn draw_body(a: App, mut v: ui.View<Msg>) {
             }
         }
     }
-    for d in placed.dividers {
+    for d in seen.dividers {
         place_at(mut v, "div${d.node}", d.rect) { mut v =>
             let st = v.style(ui.Style { bg: .Some(ink(a.look.line)) })
             v.rect("l", ui.Box { style: st, w: .Fill, h: .Fill })
@@ -262,22 +300,29 @@ priv fn draw_toast(a: App, mut v: ui.View<Msg>) {
     }
 }
 
-/// Fondo oscuro y panel centrado arriba; un clic afuera cierra.
-pub fn panel(a: App, mut v: ui.View<Msg>, w: f32, top: f32, body: |mut ui.View<Msg>| -> ()) {
-    let shade = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, if luma(a.look.bg) > 0.5 { 0.28 } else { 0.62 })), overlay: true })
-    v.stack("shade", ui.Box { style: shade, w: .Fill, h: .Fill }) { mut _ => }
-    v.on_click(.Dismiss)
+/// Fondo oscuro detrás de los cuadros; un clic afuera cierra.
+priv fn draw_shade(a: App, mut v: ui.View<Msg>, on: bool) -> f32 {
+    let seen = soft(a, mut v, "shade", if on { 1.0 } else { 0.0 })
+    if seen <= 0.0 { return 0.0 }
+    let st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, (if luma(a.look.bg) > 0.5 { 0.28 } else { 0.62 }) * seen)), overlay: true, blocks_input: on })
+    v.stack("shade", ui.Box { style: st, w: .Fill, h: .Fill }) { mut _ => }
+    if on { v.on_click(.Dismiss) }
     v.decorative()
-    v.col("panel_at", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 16.0, top, right: 16.0, bottom: 16.0 } }) { mut v =>
-        let st = v.style(ui.Style { bg: .Some(ink(a.look.raised)), radius: a.look.r_panel, overlay: true, clip_children: true, fade_enter: a.prefs.motion, enter_dy: -8.0 })
+    seen
+}
+
+/// Panel centrado arriba.
+pub fn panel(a: App, mut v: ui.View<Msg>, seen: f32, w: f32, top: f32, body: |mut ui.View<Msg>| -> ()) {
+    v.col("panel_at", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 16.0, top: top - 10.0 * (1.0 - seen), right: 16.0, bottom: 16.0 } }) { mut v =>
+        let st = v.style(ui.Style { bg: .Some(ink(a.look.raised)), radius: a.look.r_panel, overlay: true, clip_children: true, opacity: std.f32.min(1.0, seen * 1.5), group_opacity: true, fade_exit: a.prefs.motion })
         v.col("panel", ui.Box { style: st, w: .Fixed { pt: w }, h: .Hug }) { mut v => body(mut v) }
         v.describe_dialog()
     }
 }
 
-priv fn draw_palette(a: App, mut v: ui.View<Msg>, hint: str, none: str) {
+priv fn draw_palette(a: App, mut v: ui.View<Msg>, seen: f32, hint: str, none: str) {
     let w = std.f32.min(560.0, a.win_w - 32.0)
-    panel(a, mut v, w, std.f32.min(84.0, a.win_h * 0.12)) { mut v =>
+    panel(a, mut v, seen, w, std.f32.min(84.0, a.win_h * 0.12)) { mut v =>
         v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: 52.0 }, align: .Center, pad: ui.Insets { left: 20.0, top: 4.0, right: 20.0, bottom: 0.0 } }) { mut v =>
             draw_input(a, mut v, a.query, hint, 14.0, w - 60.0)
         }
@@ -327,9 +372,9 @@ priv fn button(a: App, mut v: ui.View<Msg>, key: str, label: str, strong: bool, 
     v.describe(0u8, label)
 }
 
-priv fn draw_confirm(a: App, mut v: ui.View<Msg>, title: str, body: str, detail: str, yes: str) {
+priv fn draw_confirm(a: App, mut v: ui.View<Msg>, seen: f32, title: str, body: str, detail: str, yes: str) {
     let w = std.f32.min(440.0, a.win_w - 32.0)
-    panel(a, mut v, w, a.win_h * 0.24) { mut v =>
+    panel(a, mut v, seen, w, a.win_h * 0.24) { mut v =>
         v.col("c", ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets.all(20.0) }) { mut v =>
             let h = txt(mut v, a.look.text, 15.0, UI_MEDIUM)
             v.text("h", title, h)
@@ -354,9 +399,9 @@ priv fn draw_confirm(a: App, mut v: ui.View<Msg>, title: str, body: str, detail:
     }
 }
 
-priv fn draw_rename(a: App, mut v: ui.View<Msg>) {
+priv fn draw_rename(a: App, mut v: ui.View<Msg>, seen: f32) {
     let w = std.f32.min(400.0, a.win_w - 32.0)
-    panel(a, mut v, w, a.win_h * 0.24) { mut v =>
+    panel(a, mut v, seen, w, a.win_h * 0.24) { mut v =>
         v.col("c", ui.Box { w: .Fill, h: .Hug, gap: 12.0, pad: ui.Insets.all(20.0) }) { mut v =>
             let h = txt(mut v, a.look.text, 15.0, UI_MEDIUM)
             v.text("h", a.t("Rename vein"), h)
