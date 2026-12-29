@@ -167,7 +167,7 @@ priv fn open_app(home: str, data: str, folder: Option<str>, session: str, can_wr
     let a = App {
         veins: [], active: 0, panes: [], shells: move shells, commands: [], home: home.clone(), mac,
         prefs: move prefs, look, fonts: [], ui_fonts: [], section: .Appearance, field: .None, capture: .None,
-        win_w: w, win_h: h, focused: true, sidebar: true, filter: .All, agents: detect_agents(), logos: [], logo_px: 0, closed: [], dirs: [], dirs_for: "", overlay: .None, usage_last: false, glide: Glide {}, query: "", picked: 0, hits: [],
+        win_w: w, win_h: h, focused: true, sidebar: true, filter: .All, agents: detect_agents(), logos: [], logo_px: 0, closed: [], dirs: [], dirs_for: "", overlay: .None, usage_last: false, glide: Glide {}, blink: BLINK_STEPS, query: "", picked: 0, hits: [],
         find: .None, usage: Usage {}, range: 1, today: 0, font, metrics, faces, now: std.sys.Clock.now(),
         toast: "", toast_until: 0, pending: [], dirty: true,
     }
@@ -235,6 +235,8 @@ priv fn loop_until_quit(mut a: App, mut r: Rig, session: str) needs { Sys, Win32
                 if s.dirty || s.has_pending_snapshot() || s.has_pending_media_sync() { want = true }
             }
         }
+        let cursor = a.blinking()
+        if cursor is .Some((_, step)) && step != a.blink { want = true }
         let since = elapsed(last_draw, a.now)
         // Los estados cambian con el tiempo aunque no llegue nada.
         if since >= SPIN_NS {
@@ -257,7 +259,13 @@ priv fn loop_until_quit(mut a: App, mut r: Rig, session: str) needs { Sys, Win32
             // Sin la hora, las transiciones de la escena se quedan en el primer cuadro.
             if frames == 0 { r.scene.rebase_clock(a.now) } else { r.scene.input_with(mut a, .Tick { now_ns: a.now }, draw, on_msg) }
             r.scene.invalidate()
+            // El paso se vuelve a mirar: publicar la pantalla puede haber movido el cursor.
+            let faded: Option<(u64, Undimmed)> = match a.blinking() {
+                .Some((i, step)) => { a.blink = step; .Some((i, dim(mut a.panes[i].state, step))) }
+                .None => .None,
+            }
             let kind = r.scene.step_host_with(a, mut r.sh, draw)
+            if faded is .Some((i, was)) { undim(mut a.panes[i].state, was) }
             if !(kind is .Idle) || r.sh.has_pending_submit() {
                 let _ = r.sh.present(mut r.scene, kind, r.scene.wants_frame())
                 if !r.sh.has_pending_submit() {

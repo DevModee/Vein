@@ -124,6 +124,8 @@ pub struct App {
     /// Última vista de ventana completa: es la que se desvanece al cerrar.
     pub usage_last: bool,
     pub glide: Glide,
+    /// Paso del cursor en el último cuadro dibujado.
+    pub blink: u64,
     /// Texto de la paleta o del campo de renombrar.
     pub query: str,
     pub picked: u64,
