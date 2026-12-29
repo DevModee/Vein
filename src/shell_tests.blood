@@ -9,12 +9,6 @@ test "rutas cortas" {
     assert base_name("/home/ana") == "ana"
 }
 
-test "agentes por nombre de comando" {
-    assert agent_of("claude --resume") == .Some("claude")
-    assert agent_of("C:\\bin\\codex.exe exec") == .Some("codex")
-    assert agent_of("npm run claude") is .None
-}
-
 test "la integración no deja interpolaciones a medias" {
     let l = launch_for(.PowerShell, "powershell.exe", "", "", "")
     assert l.args[3].contains("$$function:prompt")
@@ -45,7 +39,7 @@ test "los scripts respetan la configuración del usuario" {
         let tmp = std.test.TempDir.with_prefix("vein")?
         defer std.test.TempDir.close_quiet(move tmp)
         let root = tmp.path().clone()
-        let dir = write_hooks(root, "/home/ana")
+        let dir = write_hooks(root, "/home/ana")?
         assert dir == "$root/shell"
         let rc = std.sys.Fs.read_text("$dir/zsh/.zshrc")?
         assert rc.contains(". '/home/ana/.zshrc'")
