@@ -22,6 +22,9 @@ pub struct Rig {
     pub hooks: str,
     /// Carpeta de datos de Vein.
     pub data: str,
+    /// Carpeta de los archivos de letra, y la configuración que ya se aplicó.
+    pub fonts: str,
+    pub applied: Prefs,
     pub wslenv: str,
     pub next_id: u64,
     pub px: f32,
@@ -59,22 +62,22 @@ pub fn send(mut r: Rig, pane: u64, bytes: [u8]) needs { pty.PtySys, std.os.Libc,
 }
 
 /// Mide la celda de la fuente mono y la ajusta al píxel, así las líneas de caja no dejan cortes.
-pub fn measure(sh: ui.Window, faces: Faces, size: f32) -> ui.terminal.CellMetrics needs { ui.WindowHost } {
+pub fn measure(sh: ui.Window, faces: Faces, size: f32, p: Prefs) -> ui.terminal.CellMetrics needs { ui.WindowHost } {
     let d = ui.terminal.CellMetrics.default_mono()
     let backing: f32 = match sh.window_display() { .Some(m) => m.scale, .None => 1.0 }
     let scale = std.f32.max(0.5, backing * sh.ui_scale())
     let sample = sh.measure_text("MMMMMMMMMM", size, faces.mono, "")
     let cell_w = if std.f32.is_finite(sample) && sample > 10.0 { sample / 10.0 } else { d.cell_w }
-    let out = ui.terminal.CellMetrics { cell_w, scale_factor: scale, pad_x: 14.0, pad_y: 10.0, ..d }
+    let out = ui.terminal.CellMetrics { cell_w, scale_factor: scale, pad_x: p.padding.to_f32(), pad_y: std.f32.round(p.padding.to_f32() * 0.72), ..d }
     if sh.font_metrics(size, faces.mono) is .Some(fm) && fm.valid() {
-        out.cell_h = std.f32.ceil(fm.line_h() * 1.07 * scale) / scale
+        out.cell_h = std.f32.ceil(fm.line_h() * p.line_height.to_f32() / 100.0 * scale) / scale
         out.ascent = fm.ascent
         out.descent = fm.descent
     }
     out
 }
 
-priv fn usable_dir(path: str) -> bool needs { std.sys.Fs } {
+pub fn usable_dir(path: str) -> bool needs { std.sys.Fs } {
     if path.is_empty() { return false }
     if (try std.sys.Fs.stat(path)).ok() is .Some(st) { st.kind is .Dir } else { false }
 }
@@ -82,15 +85,9 @@ priv fn usable_dir(path: str) -> bool needs { std.sys.Fs } {
 /// Crea el panel y lanza su shell en `cwd`; si la carpeta ya no existe, en la personal.
 pub fn spawn_pane(mut a: App, mut r: Rig, id: u64, shell: Shell, cwd: str, area: ui.Rect) needs { Sys } {
     let size = a.metrics.grid_for(area.w, area.h)
-    let state = ui.terminal.PaneState.with_scrollback(size.rows, size.cols, .Dark, 20_000, ui.terminal.HostPlatform.current())
-    state.set_metrics(a.metrics, a.font)
-    state.set_custom_theme(terminal_theme(), .Dark)
+    let state = ui.terminal.PaneState.with_scrollback(size.rows, size.cols, .Dark, a.prefs.scrollback, ui.terminal.HostPlatform.current())
     // El fondo lo pinta la ventana, que redondea las esquinas.
     state.bg_alpha = 0.0
-    state.mono_face = a.faces.mono
-    state.bold_face = a.faces.bold
-    state.italic_face = a.faces.italic
-    state.bold_italic_face = a.faces.bold_italic
     state.color_emoji_icons = r.sh.has_cap(ui.CAP_ICONS)
     let program = shell.tag()
     for s in a.shells { if s.shell == shell { program = s.program.clone() } }
@@ -107,7 +104,7 @@ pub fn spawn_pane(mut a: App, mut r: Rig, id: u64, shell: Shell, cwd: str, area:
         .Err(_) => {
             act.ended = true
             let none: Vec<ui.terminal.PaneAction> = []
-            state.feed(std.bytes.of_str("\x1b[31mNo se pudo abrir ${shell.label()}.\x1b[0m\r\nCtrl+Shift+W cierra este panel.\r\n").view_of(), a.now, mut none)
+            state.feed(std.bytes.of_str("\x1b[31m${a.t1("Could not open {}.", shell.label())}\x1b[0m\r\n${a.t("Enter closes this pane.")}\r\n").view_of(), a.now, mut none)
         }
     }
     let project = project_of(if remote { cwd } else { dir })
@@ -115,6 +112,7 @@ pub fn spawn_pane(mut a: App, mut r: Rig, id: u64, shell: Shell, cwd: str, area:
         id, shell, state: move state, act, scan: MarkScan.new(), project: move project, launch: "",
         cwd: if remote { cwd.clone() } else { move dir }, title: "", command: "",
     })
+    style_pane(mut a, a.panes.len() - 1, a.prefs.cursor != "block")
     a.dirty = true
 }
 
@@ -146,7 +144,7 @@ pub fn relayout(mut a: App, mut r: Rig) needs { Sys } {
         a.panes[i].state.handle_input(.Resize { width_pt: p.rect.w, height_pt: p.rect.h }, a.now, mut acts)
         let on = a.focused && p.pane == focus && !a.overlay.shown()
         if a.panes[i].state.focused != on { a.panes[i].state.handle_input(.Focus(on), a.now, mut acts) }
-        a.panes[i].state.dim_alpha = if many && p.pane != focus { 0.45 } else { 0.0 }
+        a.panes[i].state.dim_alpha = if many && p.pane != focus { a.prefs.dim_inactive.to_f32() / 100.0 } else { 0.0 }
         apply(mut a, mut r, p.pane, move acts)
     }
     a.dirty = true
@@ -230,11 +228,11 @@ priv fn open_link(mut a: App, t: ui.terminal.LinkTarget) needs { Sys, ui.desktop
         .Url(u) => if linux { (try open_url_linux(u)).ok() } else { (try ui.desktop.open_url(u)).ok() },
         .File { path, .. } => if linux { (try open_outside((try std.path.parent_in(.Posix, path)).ok() ?? "/")).ok() } else { (try ui.desktop.reveal_file(path)).ok() },
     }
-    if done is .None { toast(mut a, "No se pudo abrir el enlace") }
+    if done is .None { toast(mut a, a.t("Could not open the link")) }
 }
 
 pub fn open_folder(mut a: App, path: str) needs { Sys } {
-    if !usable_dir(path) || (try open_outside(path)).ok() is .None { toast(mut a, "No se pudo abrir la carpeta") }
+    if !usable_dir(path) || (try open_outside(path)).ok() is .None { toast(mut a, a.t("Could not open the folder")) }
 }
 
 /// Pega el portapapeles. Si son varias líneas y el programa las ejecutaría de una, pregunta.
@@ -250,7 +248,7 @@ pub fn paste(mut a: App, mut r: Rig) needs { Sys } {
     let lines: u64 = 1
     let body: str = text.trim_end().clone()
     for c in body.chars() { if c == 10 { lines += 1 } }
-    if lines > 1 && !a.panes[i].state.term.modes().bracketed_paste {
+    if lines > 1 && a.prefs.confirm_paste && !a.panes[i].state.term.modes().bracketed_paste {
         a.overlay = .Paste { text: move text, lines }
         relayout(mut a, mut r)
         return
@@ -333,7 +331,7 @@ priv fn on_exit(mut a: App, mut r: Rig, id: u64) needs { Sys } {
     }
     a.panes[p].act.ended = true
     let none: Vec<ui.terminal.PaneAction> = []
-    a.panes[p].state.feed(std.bytes.of_str("\r\n\x1b[31mEl proceso terminó con código $code.\x1b[0m Enter cierra el panel.\r\n").view_of(), a.now, mut none)
+    a.panes[p].state.feed(std.bytes.of_str("\r\n\x1b[31m${a.t1("The process ended with code {}.", "$code")}\x1b[0m ${a.t("Enter closes this pane.")}\r\n").view_of(), a.now, mut none)
     a.dirty = true
 }
 
@@ -436,7 +434,7 @@ pub fn go_vein(mut a: App, mut r: Rig, at: u64) needs { Sys } {
 pub fn running_in(a: App, ids: [u64]) -> Option<str> {
     for id in ids {
         if a.pane_ix(id) is .Some(i) && !a.panes[i].act.ended && !(a.panes[i].act.pulse(a.now) is .Idle) {
-            return .Some(if a.panes[i].command.is_empty() { "un programa" } else { a.panes[i].command.clone() })
+            return .Some(if a.panes[i].command.is_empty() { a.t("a program") } else { a.panes[i].command.clone() })
         }
     }
     .None

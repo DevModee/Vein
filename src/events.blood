@@ -26,7 +26,7 @@ pub fn on_event(mut a: App, mut r: Rig, ev: ui.engine.HostEvent, ime: str) needs
         a.focused = k == ui.engine.EV_FOCUS
         r.grab = .None
         r.drag = .None
-        if a.focus_ix() is .Some(i) { let _ = translate(a, mut r, i, ev, ui.Rect.new(0.0, 0.0, 1.0, 1.0), "") }
+        if a.focus_ix() is .Some(i) { let _ = to_input(a, mut r, i, ev, ui.Rect.new(0.0, 0.0, 1.0, 1.0), "") }
         if a.focused && a.active < a.veins.len() {
             for id in a.veins[a.active].tree.leaves() {
                 if a.pane_ix(id) is .Some(i) { a.panes[i].act.unseen = false }
@@ -56,7 +56,7 @@ pub fn on_event(mut a: App, mut r: Rig, ev: ui.engine.HostEvent, ime: str) needs
 
 /// Vuelve a medir la letra cuando cambia el tamaño o la escala de la pantalla.
 pub fn remeasure(mut a: App, r: Rig) needs { ui.WindowHost } {
-    let m = measure(r.sh, a.faces, a.font)
+    let m = measure(r.sh, a.faces, a.font, a.prefs)
     if m == a.metrics { return }
     a.metrics = m
     for i in 0..a.panes.len() { a.panes[i].state.set_metrics(m, a.font) }
@@ -75,7 +75,7 @@ pub fn on_msg(mut a: App, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     cmds
 }
 
-priv fn translate(a: App, mut r: Rig, i: u64, ev: ui.engine.HostEvent, at: ui.Rect, ime: str) -> Option<ui.terminal.PaneInput> {
+priv fn to_input(a: App, mut r: Rig, i: u64, ev: ui.engine.HostEvent, at: ui.Rect, ime: str) -> Option<ui.terminal.PaneInput> {
     let moved = ev.kind == ui.engine.EV_MOVE || ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_UP
     let e = ui.engine.HostEvent {
         t_ns: a.now,
@@ -90,7 +90,7 @@ priv fn translate(a: App, mut r: Rig, i: u64, ev: ui.engine.HostEvent, at: ui.Re
 }
 
 priv fn feed_input(mut a: App, mut r: Rig, i: u64, ev: ui.engine.HostEvent, at: ui.Rect, ime: str) needs { Sys } {
-    let .Some(inp) = translate(a, mut r, i, ev, at, ime) else { return }
+    let .Some(inp) = to_input(a, mut r, i, ev, at, ime) else { return }
     let acts: Vec<ui.terminal.PaneAction> = []
     let id = a.panes[i].id
     if a.panes[i].state.has_pending_snapshot() { a.panes[i].state.flush_snapshot() }
@@ -178,7 +178,7 @@ priv fn on_pane_down(mut a: App, mut r: Rig, ev: ui.engine.HostEvent, p: PaneRec
     a.panes[i].act.on_input()
     let app_mouse = !(a.panes[i].state.term.modes().mouse_tracking is .None)
     let shift = ui.terminal.mods_from_host(ev.mods).shift
-    if button is .Right && (!app_mouse || shift) {
+    if button is .Right && a.prefs.right_click_paste && (!app_mouse || shift) {
         if a.panes[i].state.selection is .Some(_) { copy(mut a, mut r) } else { paste(mut a, mut r) }
         return
     }
@@ -218,7 +218,18 @@ pub fn set_cursor(a: App, mut r: Rig) needs { ui.WindowHost } {
 /// Atajos de Vein. Devuelve verdadero si la tecla ya se usó.
 priv fn on_shortcut(mut a: App, mut r: Rig, ev: ui.engine.HostEvent) -> bool needs { Sys } {
     let m = ui.terminal.mods_from_host(ev.mods)
-    let found: Option<Action> = if a.mac { mac_action_for(ev.a, m.shift, m.alt, m.ctrl, m.super_key) } else if m.super_key { .None } else { action_for(ev.a, m.shift, m.alt, m.ctrl) }
+    let keys = combo(a.mac, ev.a, m.shift, m.alt, m.ctrl, m.super_key)
+    if a.overlay is .Settings && a.capture is .Some(at) {
+        // Espera un atajo nuevo: la combinación no se ejecuta, se guarda.
+        let bare = !m.shift && !m.alt && !m.ctrl && !m.super_key
+        if bare && ev.a == ui.engine.HOST_KEY_ESCAPE { a.capture = .None; a.dirty = true; return true }
+        if keys.is_empty() && !(bare && ev.a == ui.engine.HOST_KEY_BACKSPACE) { return true }
+        rebind(mut a.prefs, a.commands.view_of(), at, keys)
+        a.capture = .None
+        save_prefs(mut a, mut r)
+        return true
+    }
+    let found = action_for(a.commands.view_of(), a.mac, keys)
     let plain_c = ev.a == 'c' || ev.a == 'C'
     if found is .None && !a.mac && m.ctrl && !m.shift && !m.alt && plain_c && !a.overlay.shown() {
         // Ctrl+C copia solo si hay algo seleccionado; si no, interrumpe.
@@ -231,9 +242,10 @@ priv fn on_shortcut(mut a: App, mut r: Rig, ev: ui.engine.HostEvent) -> bool nee
             .Paste => { type_text(mut a, first_line(r.sh.clipboard_read() ?? "")); return true }
             .Palette => { if a.overlay is .Palette { dismiss(mut a, mut r); return true } }
             .Usage => { if a.overlay is .Usage { dismiss(mut a, mut r); return true } }
+            .Settings => { if a.overlay is .Settings { dismiss(mut a, mut r); return true } }
             _ => return true,
         }
-        if !(a.overlay is .Palette) && !(a.overlay is .Usage) { return true }
+        if !(a.overlay is .Palette | .Usage | .Settings) { return true }
     } else if act is .Paste && a.find is .Some(_) {
         type_text(mut a, first_line(r.sh.clipboard_read() ?? ""))
         return true
@@ -253,6 +265,7 @@ priv fn type_text(mut a: App, text: str) {
     if add.is_empty() { return }
     a.dirty = true
     if a.overlay.shown() {
+        if a.overlay is .Settings && a.field is .None { return }
         if a.query.len() + add.len() > 200 { return }
         a.query.push(add)
         a.picked = 0
@@ -290,7 +303,10 @@ priv fn on_field(mut a: App, mut r: Rig, ev: ui.engine.HostEvent, ime: str) need
     let m = ui.terminal.mods_from_host(ev.mods)
     let key = ev.a
     let text: str = if a.overlay.shown() { a.query.clone() } else if a.find is .Some(q) { q.clone() } else { "" }
-    if key == ui.engine.HOST_KEY_ESCAPE { dismiss(mut a, mut r); return }
+    if key == ui.engine.HOST_KEY_ESCAPE {
+        if a.field is .Some(_) { a.field = .None; a.query = ""; a.dirty = true } else { dismiss(mut a, mut r) }
+        return
+    }
     if key == ui.engine.HOST_KEY_SPACE { type_text(mut a, " "); return }
     if key == ui.engine.HOST_KEY_ENTER {
         if a.overlay.shown() { accept(mut a, mut r) } else { find_step(mut a, if m.shift { 1 } else { -1 }) }
@@ -316,10 +332,22 @@ priv fn on_field(mut a: App, mut r: Rig, ev: ui.engine.HostEvent, ime: str) need
         let n = a.hits.len()
         a.picked = if step > 0 { (a.picked + 1) % n } else { (a.picked + n - 1) % n }
         a.dirty = true
+    } else if a.overlay is .Settings {
+        let at: u64 = 0
+        for i in 0..SECTIONS.len { if SECTIONS[i] == a.section { at = i } }
+        show_section(mut a, SECTIONS[if step > 0 { (at + 1) % SECTIONS.len } else { (at + SECTIONS.len - 1) % SECTIONS.len }])
     } else if a.overlay is .Usage {
         a.range = if step > 0 { (a.range + 1) % 4 } else { (a.range + 3) % 4 }
         a.dirty = true
     } else if !a.overlay.shown() { find_step(mut a, step) }
+}
+
+priv fn show_section(mut a: App, s: Section) {
+    a.section = s
+    a.field = .None
+    a.capture = .None
+    a.query = ""
+    a.dirty = true
 }
 
 priv fn find_step(mut a: App, by: i64) {
@@ -339,16 +367,19 @@ pub fn copy(mut a: App, mut r: Rig) needs { Sys } {
     a.panes[i].state.selection = .None
     a.panes[i].state.dirty = true
     apply(mut a, mut r, id, move acts)
-    toast(mut a, "Copiado")
+    toast(mut a, a.t("Copied"))
 }
 
 pub fn dismiss(mut a: App, mut r: Rig) needs { Sys } {
+    a.field = .None
+    a.capture = .None
     if a.overlay.shown() { a.overlay = .None; a.query = "" } else { close_find(mut a) }
     relayout(mut a, mut r)
 }
 
 priv fn accept(mut a: App, mut r: Rig) needs { Sys } {
     if a.overlay is .Usage { dismiss(mut a, mut r); return }
+    if a.overlay is .Settings { commit_field(mut a, mut r); return }
     let was = move a.overlay
     a.overlay = .None
     let typed: str = a.query.trim().clone()
@@ -358,7 +389,7 @@ priv fn accept(mut a: App, mut r: Rig) needs { Sys } {
             if a.picked < a.hits.len() {
                 match a.hits[a.picked] {
                     .Closed(c) => reopen(mut a, mut r, c),
-                    .Dir(d) => new_vein(mut a, mut r, a.shells[0].shell, a.dirs[d].clone()),
+                    .Dir(d) => new_vein(mut a, mut r, a.start_shell() ?? a.shells[0].shell, a.dirs[d].clone()),
                     .Command(c) => run(mut a, mut r, a.commands[c].action),
                     .Vein(n) => go_vein(mut a, mut r, n),
                 }
@@ -369,7 +400,8 @@ priv fn accept(mut a: App, mut r: Rig) needs { Sys } {
         .ClosePane { pane, .. } => close_pane(mut a, mut r, pane),
         .CloseVein { vein, .. } => close_vein(mut a, mut r, vein),
         .Quit(_) => r.quit = true,
-        .None | .Usage => {}
+        .Reset => { a.prefs = Prefs {}; save_prefs(mut a, mut r); open_settings(mut a, mut r) }
+        .None | .Usage | .Settings => {}
     }
     relayout(mut a, mut r)
 }
@@ -377,14 +409,14 @@ priv fn accept(mut a: App, mut r: Rig) needs { Sys } {
 pub fn ask_quit(mut a: App, mut r: Rig) needs { Sys } {
     let n: u64 = 0
     for v in a.veins { if running_in(a, v.tree.leaves().view_of()) is .Some(_) { n += 1 } }
-    if n == 0 { r.quit = true; return }
+    if n == 0 || !a.prefs.confirm_close { r.quit = true; return }
     a.overlay = .Quit(n)
     relayout(mut a, mut r)
 }
 
 priv fn ask_close(mut a: App, mut r: Rig, vein: u64) needs { Sys } {
     let .Some(v) = a.vein_ix(vein) else { return }
-    if running_in(a, a.veins[v].tree.leaves().view_of()) is .Some(running) {
+    if a.prefs.confirm_close && running_in(a, a.veins[v].tree.leaves().view_of()) is .Some(running) {
         a.overlay = .CloseVein { vein, running }
         relayout(mut a, mut r)
         return
@@ -406,6 +438,23 @@ pub fn on_pending(mut a: App, mut r: Rig) needs { Sys } {
             .Launch(k) => launch(mut a, mut r, k),
             .Range(n) => { a.range = n; a.dirty = true }
             .FindStep(n) => find_step(mut a, n),
+            .Section(s) => show_section(mut a, s),
+            .Step(o, by) => step_opt(mut a, mut r, o, by),
+            .Choose(o, n) => {
+                let list = a.options(o)
+                if n < list.len() { a.field = .None; a.prefs.choose(o, list[n].0); save_prefs(mut a, mut r) }
+            }
+            .Theme(n) => {
+                // Un tema nuevo arranca con sus colores, sin los cambios hechos sobre el anterior.
+                let list = presets()
+                if n < list.len() { a.prefs.theme = list[n].name.clone(); a.prefs.colors = []; save_prefs(mut a, mut r) }
+            }
+            .Edit(f) => if a.field != .Some(f) { edit_field(mut a, f) },
+            .ClearColors => { a.field = .None; a.prefs.colors = []; save_prefs(mut a, mut r) }
+            .Capture(n) => { a.field = .None; a.capture = if a.capture == .Some(n) { .None } else { .Some(n) }; a.dirty = true }
+            .ResetKeys => { a.capture = .None; a.prefs.shortcuts = []; save_prefs(mut a, mut r) }
+            .OpenData => open_folder(mut a, r.data.clone()),
+            .AskReset => { a.field = .None; a.capture = .None; a.overlay = .Reset; a.dirty = true }
             .Accept => accept(mut a, mut r),
             .Dismiss => dismiss(mut a, mut r),
         }
@@ -420,7 +469,7 @@ priv fn launch(mut a: App, mut r: Rig, k: Kind) needs { Sys } {
 
 priv fn reopen(mut a: App, mut r: Rig, at: u64) needs { Sys } {
     let .Some(c) = (try a.closed.remove(at)).ok() else { return }
-    if open_saved(mut a, mut r, c.vein, c.panes.view_of()) { go_vein(mut a, mut r, a.veins.len() - 1) } else { toast(mut a, "No se pudo reabrir") }
+    if open_saved(mut a, mut r, c.vein, c.panes.view_of()) { go_vein(mut a, mut r, a.veins.len() - 1) } else { toast(mut a, a.t("Could not reopen it")) }
 }
 
 priv fn split(mut a: App, mut r: Rig, dir: Dir) needs { Sys } {
@@ -429,7 +478,7 @@ priv fn split(mut a: App, mut r: Rig, dir: Dir) needs { Sys } {
     for p in a.placed().panes { if p.pane == a.panes[i].id { at = .Some(p.rect) } }
     let .Some(area) = at else { return }
     let small = if dir is .Right { area.w < 240.0 } else { area.h < 120.0 }
-    if small { toast(mut a, "No entra otro panel acá"); return }
+    if small { toast(mut a, a.t("There is no room for another pane here")); return }
     close_find(mut a)
     let id = r.fresh_id()
     let half = if dir is .Right { ui.Rect.new(0.0, 0.0, area.w / 2.0, area.h) } else { ui.Rect.new(0.0, 0.0, area.w, area.h / 2.0) }
@@ -439,9 +488,11 @@ priv fn split(mut a: App, mut r: Rig, dir: Dir) needs { Sys } {
     relayout(mut a, mut r)
 }
 
-priv fn zoom(mut a: App, mut r: Rig, to: f32) needs { Sys } {
-    a.font = std.f32.max(FONT_MIN, std.f32.min(FONT_MAX, to))
-    remeasure(mut a, r)
+priv fn open_settings(mut a: App, mut r: Rig) needs { Sys } {
+    close_find(mut a)
+    find_fonts(mut a, mut r)
+    a.query = ""
+    a.overlay = .Settings
     relayout(mut a, mut r)
 }
 
@@ -449,8 +500,10 @@ pub fn run(mut a: App, mut r: Rig, act: Action) needs { Sys } {
     let focus = a.focus_ix()
     match act {
         .NewVein => {
-            let shell = if focus is .Some(i) { a.panes[i].shell } else { a.shells[0].shell }
-            new_vein(mut a, mut r, shell, if focus is .Some(i) { a.panes[i].cwd.clone() } else { a.home.clone() })
+            let shell = a.start_shell() ?? if focus is .Some(i) { a.panes[i].shell } else { a.shells[0].shell }
+            // Una ruta de Linux no sirve para una shell de Windows, y al revés.
+            let here = a.prefs.start_folder.is_empty() && focus is .Some(i) && (a.panes[i].shell is .Wsl) == (shell is .Wsl)
+            new_vein(mut a, mut r, shell, if here && focus is .Some(i) { a.panes[i].cwd.clone() } else { a.start_folder() })
         }
         .NewVeinIn(s) => {
             // Una ruta de Linux no sirve para una shell de Windows, y al revés.
@@ -482,7 +535,7 @@ pub fn run(mut a: App, mut r: Rig, act: Action) needs { Sys } {
             if focus is .Some(i) {
                 let id = a.panes[i].id
                 let one: [u64; 1] = [id]
-                if running_in(a, one[0..1]) is .Some(running) {
+                if a.prefs.confirm_close && running_in(a, one[0..1]) is .Some(running) {
                     a.overlay = .ClosePane { pane: id, running }
                     relayout(mut a, mut r)
                 } else { close_pane(mut a, mut r, id) }
@@ -522,9 +575,10 @@ pub fn run(mut a: App, mut r: Rig, act: Action) needs { Sys } {
             a.refresh_hits()
             relayout(mut a, mut r)
         }
-        .ZoomIn => zoom(mut a, mut r, a.font + 1.0),
-        .ZoomOut => zoom(mut a, mut r, a.font - 1.0),
-        .ZoomReset => zoom(mut a, mut r, FONT_DEFAULT),
+        .Settings => open_settings(mut a, mut r),
+        .ZoomIn => step_opt(mut a, mut r, .FontSize, 1),
+        .ZoomOut => step_opt(mut a, mut r, .FontSize, -1),
+        .ZoomReset => { a.prefs.font_size = Prefs {}.font_size; save_prefs(mut a, mut r) },
         .OpenFolder => { if focus is .Some(i) { open_folder(mut a, a.panes[i].cwd.clone()) } }
         .Quit => ask_quit(mut a, mut r),
     }

@@ -67,7 +67,7 @@ priv fn sync_bar(a: App, mut r: Rig) needs { Win32 } {
         if r.hwnd == 0 { return }
         let flat: Vec<f32> = []
         // Con un cuadro abierto, toda la barra es de Vein: un clic lo cierra. La vista de uso la deja para mover.
-        if a.overlay is .Usage {} else if a.overlay.shown() { flat.append_move([0.0, 0.0, a.win_w, TOP_H]) } else {
+        if a.overlay is .Usage | .Settings {} else if a.overlay.shown() { flat.append_move([0.0, 0.0, a.win_w, TOP_H]) } else {
             for b in a.top_bar(.Windows).buttons() { flat.append_move([b.x, b.y, b.w, b.h]) }
         }
         if flat == r.bar { return }
@@ -149,40 +149,43 @@ priv fn start(args: [str]) -> u8 needs { Sys, Win32, std.sys.FsSys } {
 priv fn open_app(home: str, data: str, folder: Option<str>, session: str, can_write: bool) -> u8 needs { Sys, Win32, std.sys.FsSys } {
     // Las ventanas sin sesión igual toman el tamaño y la letra de la última.
     let saved = load(std.path.join(data, "sesion.json"))
-    let (w, h, font): (f32, f32, f32) = if saved is .Some(s) {
-        (clamp(s.width, 480.0, 4000.0), clamp(s.height, 320.0, 3000.0), clamp(s.font, FONT_MIN, FONT_MAX))
-    } else { (1180.0, 740.0, FONT_DEFAULT) }
+    let (w, h): (f32, f32) = if saved is .Some(s) { (clamp(s.width, 480.0, 4000.0), clamp(s.height, 320.0, 3000.0)) } else { (1180.0, 740.0) }
+    let (prefs, prefs_ok) = load_prefs(prefs_path(data))
+    let look = look_for(preset_for(prefs.theme, prefs.colors.view_of()), prefs.roundness)
 
-    let sh = ui.Window.open(w, h, "Vein", ui.tokens.Theme.Dark, .Standard { start_hidden: true, unified_toolbar: true, min_w_pt: 420.0, min_h_pt: 260.0 })
+    let sh = ui.Window.open(w, h, "Vein", if luma(look.bg) > 0.5 { ui.tokens.Theme.Light } else { ui.tokens.Theme.Dark }, .Standard { start_hidden: true, unified_toolbar: true, min_w_pt: 420.0, min_h_pt: 260.0 })
     if !sh.is_open() { return 1 }
     let hwnd = own_window()
-    let faces = bind_faces(mut sh, font_dir(app_dir(home)))
+    let fonts = font_dir(app_dir(home))
+    let faces = bind_faces(mut sh, fonts, prefs)
+    if prefs.zoom != 100 { let _ = sh.set_ui_scale(prefs.zoom * 10) }
     let mac = std.os.target() is .MacOs
     let shells = detect_shells()
-    let kinds: Vec<Shell> = []
-    for s in shells { kinds.push(s.shell) }
-    let commands = catalog(kinds.view_of())
-    if mac { use_mac_keys(mut commands) }
-    let metrics = measure(sh, faces, font)
+    let font = prefs.font_size.to_f32()
+    let metrics = measure(sh, faces, font, prefs)
+    let applied = prefs.clone()
     let a = App {
-        veins: [], active: 0, panes: [], shells: move shells, commands: move commands, home: home.clone(), mac,
+        veins: [], active: 0, panes: [], shells: move shells, commands: [], home: home.clone(), mac,
+        prefs: move prefs, look, fonts: [], ui_fonts: [], section: .Appearance, field: .None, capture: .None,
         win_w: w, win_h: h, focused: true, sidebar: true, filter: .All, agents: detect_agents(), logos: [], logo_px: 0, closed: [], dirs: [], dirs_for: "", overlay: .None, query: "", picked: 0, hits: [],
         find: .None, usage: Usage {}, range: 1, today: 0, font, metrics, faces, now: std.sys.Clock.now(),
         toast: "", toast_until: 0, pending: [], dirty: true,
     }
+    a.load_commands()
     let scene = ui.Scene.open<Msg>(1024, w, h)
     scene.prefer(.Full)
     let hooks: str = if std.os.target() is .Windows { "" } else { (try write_hooks(data, a.home)).ok() ?? "" }
     let r = Rig {
         sh: move sh, scene: move scene, links: [], rx: std.bytes.Bytes.with_capacity(65536), keys: ui.terminal.InputTracker.new(),
-        hooks, data: data.clone(), wslenv: (std.sys.Env.var("WSLENV") ?? "").clone(), next_id: 0, px: -1.0, py: -1.0, grab: .None, drag: .None,
+        hooks, data: data.clone(), fonts, applied: move applied, wslenv: (std.sys.Env.var("WSLENV") ?? "").clone(), next_id: 0, px: -1.0, py: -1.0, grab: .None, drag: .None,
         last_io: 0, ime: .None, title: "", hwnd, bar: [], quit: false,
     }
     if folder is .Some(dir) {
-        new_vein(mut a, mut r, a.shells[0].shell, dir)
-    } else if saved is .Some(s) && !session.is_empty() { restore(mut a, mut r, s) }
-    if a.veins.is_empty() { new_vein(mut a, mut r, a.shells[0].shell, a.home.clone()) }
-    if !can_write { toast(mut a, "No se puede escribir en $data: la sesión no se va a guardar") }
+        new_vein(mut a, mut r, a.start_shell() ?? a.shells[0].shell, dir)
+    } else if saved is .Some(s) && !session.is_empty() && a.prefs.restore_session { restore(mut a, mut r, s) }
+    if a.veins.is_empty() { new_vein(mut a, mut r, a.start_shell() ?? a.shells[0].shell, a.start_folder()) }
+    if !can_write { toast(mut a, a.t1("Cannot write to {}: nothing will be saved", data)) }
+    else if !prefs_ok { toast(mut a, a.t("settings.json is broken: using the defaults")) }
     loop_until_quit(mut a, mut r, session)
     let Rig { sh: win, scene: sc, links, .. } = move r
     for l in move links { let Link { tty, .. } = move l; let _ = tty.kill_and_close() }
@@ -236,11 +239,11 @@ priv fn loop_until_quit(mut a: App, mut r: Rig, session: str) needs { Sys, Win32
             let now_pulses: str = ""
             for p in a.panes { now_pulses.push(match p.act.pulse(a.now) { .Idle => "i", .Working => "w", .Waiting => "e", .Ended => "x" }) }
             if now_pulses != pulses { pulses = move now_pulses; want = true }
-            if spinning(a) { want = true }
+            if a.prefs.motion && spinning(a) { want = true }
             if !a.toast.is_empty() && a.now >= a.toast_until { a.toast = ""; want = true }
         }
         if want && since >= FRAME_NS {
-            sync_logos(mut r.sh, mut a.logos, mut a.logo_px, pixel_scale(r.hwnd))
+            sync_logos(mut r.sh, mut a.logos, mut a.logo_px, pixel_scale(r.hwnd) * r.sh.ui_scale(), a.look.text)
             for id in visible {
                 if a.pane_ix(id) is .Some(i) {
                     if a.panes[i].state.has_pending_snapshot() { a.panes[i].state.flush_snapshot() }
@@ -271,7 +274,7 @@ priv fn loop_until_quit(mut a: App, mut r: Rig, session: str) needs { Sys, Win32
             let text = std.json.encode_pretty(snapshot(a))
             if text != stored {
                 if (try store(session, text)).ok() is .Some(_) { stored = move text }
-                else if !warned { warned = true; toast(mut a, "No se pudo guardar la sesión") }
+                else if !warned { warned = true; toast(mut a, a.t("Could not save the session")) }
             }
         }
         let quiet = elapsed(r.last_io, a.now)
