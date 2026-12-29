@@ -73,6 +73,8 @@ pub struct App {
     pub find: Option<str>,
     pub usage: Usage,
     pub range: u64,
+    /// Día de hoy como número, para los períodos del panel de uso.
+    pub today: u64,
     pub font: f32,
     pub metrics: ui.terminal.CellMetrics,
     pub faces: Faces,

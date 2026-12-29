@@ -276,6 +276,7 @@ priv fn draw_body(a: App, mut v: ui.View<Msg>) {
     let placed = a.placed()
     let many = placed.panes.len() > 1
     let clip_st = v.style(ui.Style { bg: .Some(ink(C_BG)), clip_children: true })
+    let gutter = v.style(ui.Style { bg: .Some(ink(C_BG)) })
     v.stack("body", ui.Box { style: clip_st, w: .Fill, h: .Fill }) { mut v =>
         for p in placed.panes {
             let .Some(i) = a.pane_ix(p.pane) else { continue }
@@ -283,6 +284,8 @@ priv fn draw_body(a: App, mut v: ui.View<Msg>) {
             v.col_at("pane", p.pane, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: p.rect.x - body.x, top: p.rect.y - body.y, right: 0.0, bottom: 0.0 } }) { mut v =>
                 v.stack("box", ui.Box { style: clip_st, w: .Fixed { pt: p.rect.w }, h: .Fixed { pt: p.rect.h } }) { mut v =>
                     ui.terminal.view_pane(a.panes[i].state, mut v)
+                    // Tapa las marcas de prompt del margen: tras limpiar la pantalla quedan en filas viejas.
+                    v.rect("gutter", ui.Box { style: gutter, w: .Fixed { pt: a.metrics.pad_x - 1.0 }, h: .Fill })
                     if many && on {
                         let red = v.style(ui.Style { bg: .Some(ink(C_RED)) })
                         v.rect("focus", ui.Box { style: red, w: .Fill, h: .Fixed { pt: 1.0 } })
@@ -394,7 +397,7 @@ priv fn draw_toast(a: App, mut v: ui.View<Msg>) {
 /// Fondo oscuro y panel centrado arriba; un clic afuera cierra.
 pub fn panel(mut v: ui.View<Msg>, w: f32, top: f32, body: |mut ui.View<Msg>| -> ()) {
     let shade = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 0.62)), overlay: true })
-    v.stack("shade", ui.Box { style: shade, w: .Fill, h: .Fill }) { mut v => }
+    v.stack("shade", ui.Box { style: shade, w: .Fill, h: .Fill }) { mut _ => }
     v.on_click(.Dismiss)
     v.decorative()
     v.col("panel_at", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 16.0, top, right: 16.0, bottom: 16.0 } }) { mut v =>
