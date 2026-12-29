@@ -28,8 +28,10 @@ pub fn kind_of(command: str) -> Kind {
 
 /// Agentes instalados, en el orden de `AGENTS`.
 pub fn detect_agents() -> Vec<Kind> needs { std.sys.Env, std.sys.Fs } {
-    let path = std.sys.Env.var("PATH") ?? ""
     let win = std.os.windows()
+    let path: str = (std.sys.Env.var("PATH") ?? "").clone()
+    // Una app abierta desde el escritorio no recibe el PATH de la shell.
+    if !win { path.push(":/opt/homebrew/bin:/usr/local/bin:${std.sys.Env.var("HOME") ?? ""}/.local/bin") }
     let out: Vec<Kind> = []
     for k in AGENTS {
         let found = false
