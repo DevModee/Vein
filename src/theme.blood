@@ -1,0 +1,48 @@
+/// Colores de Vein: negro AMOLED puro, blanco roto y un solo acento rojo sangre.
+namespace vein
+
+pub const C_BG: u32 = 0x000000
+pub const C_RAISED: u32 = 0x0E0C0B
+pub const C_HOVER: u32 = 0x151211
+pub const C_SELECTED: u32 = 0x1C1716
+pub const C_LINE: u32 = 0x211D1B
+pub const C_TEXT: u32 = 0xE9E4DC
+pub const C_MUTED: u32 = 0xA39A90
+pub const C_FAINT: u32 = 0x7A7168
+pub const C_RED: u32 = 0xB03A3F
+pub const C_RED_TEXT: u32 = 0xD8676A
+pub const C_GREEN: u32 = 0x8BA87F
+
+pub const FONT_UI: f32 = 12.5
+pub const FONT_SMALL: f32 = 11.0
+
+pub fn ink(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+
+priv fn rgb(v: u32) -> ui.terminal.Srgb {
+    ui.terminal.Srgb {
+        r: ((v >> 16) & 255u32).to_u8(),
+        g: ((v >> 8) & 255u32).to_u8(),
+        b: (v & 255u32).to_u8(),
+    }
+}
+
+/// Paleta de la terminal: colores ANSI apagados que se leen sobre negro puro.
+pub fn terminal_theme() -> ui.terminal.Theme {
+    ui.terminal.Theme {
+        fg: rgb(C_TEXT),
+        bg: rgb(C_BG),
+        cursor: rgb(0xC9474C),
+        cursor_text: rgb(C_BG),
+        selection_bg: rgb(0x6B2A2D),
+        selection_alpha: 0.75,
+        match_bg: rgb(0x4A2022),
+        active_match_bg: rgb(0x9E2F35),
+        link_color: rgb(0x9DB7D8),
+        ansi: [
+            rgb(0x2A2624), rgb(0xCB5A5F), rgb(C_GREEN), rgb(0xCDA869),
+            rgb(0x7F9CC0), rgb(0xB48FB2), rgb(0x86AFAD), rgb(0xD6D0C7),
+            rgb(0x7A7168), rgb(0xE27B7D), rgb(0xA9C59C), rgb(0xE3C48E),
+            rgb(0x9DB7D8), rgb(0xCDACCB), rgb(0xA6CAC7), rgb(0xF5F1EA),
+        ],
+    }
+}
