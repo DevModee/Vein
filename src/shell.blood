@@ -2,25 +2,30 @@
 namespace vein
 
 @derive(Copy, Eq, Show)
-pub enum Shell { Pwsh, PowerShell, Cmd, Wsl }
+pub enum Shell { Pwsh, PowerShell, Cmd, Wsl, Zsh, Bash, Fish }
+
+pub const ALL_SHELLS: [Shell; 7] = [.Pwsh, .PowerShell, .Cmd, .Wsl, .Zsh, .Bash, .Fish]
 
 pub fn Shell.label(s: Shell) -> str {
-    match s { .Pwsh => "PowerShell 7", .PowerShell => "PowerShell", .Cmd => "cmd", .Wsl => "WSL" }
+    match s {
+        .Pwsh => "PowerShell 7", .PowerShell => "PowerShell", .Cmd => "cmd", .Wsl => "WSL",
+        .Zsh => "zsh", .Bash => "bash", .Fish => "fish",
+    }
 }
 
 pub fn Shell.tag(s: Shell) -> str {
-    match s { .Pwsh => "pwsh", .PowerShell => "powershell", .Cmd => "cmd", .Wsl => "wsl" }
+    match s {
+        .Pwsh => "pwsh", .PowerShell => "powershell", .Cmd => "cmd", .Wsl => "wsl",
+        .Zsh => "zsh", .Bash => "bash", .Fish => "fish",
+    }
 }
 
 pub fn shell_from_tag(tag: str) -> Option<Shell> {
-    if tag == "pwsh" { return .Some(.Pwsh) }
-    if tag == "powershell" { return .Some(.PowerShell) }
-    if tag == "cmd" { return .Some(.Cmd) }
-    if tag == "wsl" { return .Some(.Wsl) }
+    for s in ALL_SHELLS { if s.tag() == tag { return .Some(s) } }
     .None
 }
 
-/// cmd y bash no avisan cuando arranca un comando: ahí manda el Enter.
+/// cmd y bash dentro de WSL no avisan cuando arranca un comando: ahí manda el Enter.
 pub fn Shell.enter_starts(s: Shell) -> bool { s is .Cmd | .Wsl }
 
 pub struct Launch {
@@ -37,21 +42,36 @@ priv const CMD_PROMPT: str = "$$E]133;D$$E\\$$E]9;9;$$P$$E\\$$E]133;A$$E\\$$P$$G
 
 priv const BASH_PROMPT: str = "printf '\\033]133;D;%s\\007\\033]7;file://%s%s\\007\\033]133;A\\007' \"$$?\" \"$$HOSTNAME\" \"$$PWD\""
 
-/// `wslenv` es el valor heredado de WSLENV, que se conserva.
-pub fn launch_for(shell: Shell, cwd: str, wslenv: str) -> Launch {
+/// Cómo lanzar `shell`. `program` es la ruta encontrada, `hooks` la carpeta con los scripts de
+/// integración para Unix y `wslenv` el valor heredado de WSLENV, que se conserva.
+pub fn launch_for(shell: Shell, program: str, cwd: str, hooks: str, wslenv: str) -> Launch {
     match shell {
+        .Zsh => Launch {
+            program: program.clone(), args: ["-l", "-i"],
+            env: if hooks.is_empty() { [] } else { [("ZDOTDIR", "$hooks/zsh")] },
+        },
+        .Bash => Launch {
+            program: program.clone(),
+            args: if hooks.is_empty() { ["-i"] } else { ["--rcfile", "$hooks/bashrc", "-i"] },
+            env: [],
+        },
+        .Fish => Launch {
+            program: program.clone(),
+            args: if hooks.is_empty() { ["-l", "-i"] } else { ["-l", "-i", "-C", "source '$hooks/vein.fish'"] },
+            env: [],
+        },
         .Pwsh | .PowerShell => Launch {
-            program: if shell is .Pwsh { "pwsh.exe" } else { "powershell.exe" },
+            program: program.clone(),
             args: ["-NoLogo", "-NoExit", "-Command", POWERSHELL_HOOK],
             env: [],
         },
-        .Cmd => Launch { program: "cmd.exe", args: [], env: [("PROMPT", CMD_PROMPT)] },
+        .Cmd => Launch { program: program.clone(), args: [], env: [("PROMPT", CMD_PROMPT)] },
         .Wsl => {
             let args: Vec<str> = []
             if cwd.starts_with("/") { args.push("--cd"); args.push(cwd.clone()) }
             let pass = "TERM:COLORTERM:PROMPT_COMMAND/u"
             Launch {
-                program: "wsl.exe",
+                program: program.clone(),
                 args: move args,
                 env: [
                     ("PROMPT_COMMAND", BASH_PROMPT),
@@ -62,11 +82,14 @@ pub fn launch_for(shell: Shell, cwd: str, wslenv: str) -> Launch {
     }
 }
 
+/// Una shell instalada y dónde está.
+pub struct Installed { pub shell: Shell, pub program: str }
+
 priv fn on_path(exe: str) -> bool needs { std.sys.Env, std.sys.Fs } {
     let path = std.sys.Env.var("PATH") ?? ""
     for dir in path.split(";") {
         if dir.is_empty() { continue }
-        if (std.sys.Fs.exists("$dir\\$exe") catch { _ => false }) { return true }
+        if std.sys.Fs.exists("$dir\\$exe") catch { _ => false } { return true }
     }
     false
 }
@@ -86,14 +109,57 @@ priv fn has_distro() -> bool needs { std.sys.Env, std.sys.Fs } {
     false
 }
 
-/// Shells instaladas; la primera es la predeterminada.
-pub fn detect_shells() -> Vec<Shell> needs { std.sys.Env, std.sys.Fs } {
-    let out: Vec<Shell> = []
-    if on_path("pwsh.exe") { out.push(.Pwsh) }
-    out.push(.PowerShell)
-    out.push(.Cmd)
-    if has_distro() { out.push(.Wsl) }
+priv fn windows_shells() -> Vec<Installed> needs { std.sys.Env, std.sys.Fs } {
+    let out: Vec<Installed> = []
+    if on_path("pwsh.exe") { out.push(Installed { shell: .Pwsh, program: "pwsh.exe" }) }
+    out.push(Installed { shell: .PowerShell, program: "powershell.exe" })
+    out.push(Installed { shell: .Cmd, program: "cmd.exe" })
+    if has_distro() { out.push(Installed { shell: .Wsl, program: "wsl.exe" }) }
     out
+}
+
+/// La shell de `$SHELL` primero y después las otras que estén en las carpetas de siempre.
+priv fn unix_shells() -> Vec<Installed> needs { std.sys.Env, std.sys.Fs } {
+    let out: Vec<Installed> = []
+    let login = std.sys.Env.var("SHELL") ?? ""
+    if shell_from_tag(base_name(login)) is .Some(s) && s is (.Zsh | .Bash | .Fish) {
+        out.push(Installed { shell: s, program: login.clone() })
+    }
+    for s in [Shell.Zsh, Shell.Bash, Shell.Fish] {
+        if out.len() > 0 && out[0].shell == s { continue }
+        for dir in ["/bin", "/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"] {
+            let program = "$dir/${s.tag()}"
+            if std.sys.Fs.exists(program) catch { _ => false } {
+                out.push(Installed { shell: s, program })
+                break
+            }
+        }
+    }
+    out
+}
+
+/// Shells instaladas; la primera es la predeterminada.
+pub fn detect_shells() -> Vec<Installed> needs { std.sys.Env, std.sys.Fs } {
+    if std.os.windows() { windows_shells() } else { unix_shells() }
+}
+
+/// Escribe los scripts de integración para zsh, bash y fish. Primero cargan la configuración
+/// del usuario y después agregan las marcas. Devuelve "" si no se pudieron escribir.
+pub fn write_hooks(data_dir: str, home: str) -> str needs { std.sys.Fs } {
+    let dir = "$data_dir/shell"
+    let zsh = ui.terminal.shell_integration_script(.Zsh)
+    let bash = ui.terminal.shell_integration_script(.Bash)
+    let fish = ui.terminal.shell_integration_script(.Fish)
+    try {
+        std.sys.Fs.make_dir_all("$dir/zsh")?
+        for name in [".zshenv", ".zprofile", ".zlogin"] {
+            std.sys.Fs.write("$dir/zsh/$name", std.bytes.of_str("[ -f '$home/$name' ] && . '$home/$name'\n"))?
+        }
+        std.sys.Fs.write("$dir/zsh/.zshrc", std.bytes.of_str("ZDOTDIR='$home'\n[ -f '$home/.zshrc' ] && . '$home/.zshrc'\n$zsh\n"))?
+        std.sys.Fs.write("$dir/bashrc", std.bytes.of_str("[ -f '$home/.bashrc' ] && . '$home/.bashrc'\n$bash\n"))?
+        std.sys.Fs.write("$dir/vein.fish", std.bytes.of_str(fish))?
+        dir.clone()
+    } catch { _ => "" }
 }
 
 /// Último tramo de una ruta: `E:\Dev\Vein` da `Vein` y `C:\` da `C:\`.
@@ -103,14 +169,14 @@ pub fn base_name(path: str) -> str {
     let at = end
     while at > 0 && path.byte(at - 1) != '\\' && path.byte(at - 1) != '/' { at -= 1 }
     if at == end || path.byte(end - 1) == ':' { return path.clone() }
-    path[at..end]
+    path[at..end].clone()
 }
 
 /// Ruta corta para mostrar: `~` por la carpeta personal y, si no entra, los dos últimos tramos.
 pub fn short_path(path: str, home: str, max: u64) -> str {
     let p: str = path.clone()
     if !home.is_empty() && p.lower().starts_with(home.lower())
-        && (p.len() == home.len() || p.byte(home.len()) == '\\') {
+        && (p.len() == home.len() || p.byte(home.len()) == '\\' || p.byte(home.len()) == '/') {
         p = "~${p[home.len()..p.len()]}"
     }
     if p.len() <= max { return p }
@@ -129,10 +195,11 @@ pub fn short_path(path: str, home: str, max: u64) -> str {
 
 /// Agente que se está usando, según el comando que lanzó el usuario.
 pub fn agent_of(command: str) -> Option<str> {
-    let line = command.trim()
+    let line: str = command.trim().clone()
     let end: u64 = 0
     while end < line.len() && line.byte(end) != ' ' { end += 1 }
-    let name = base_name(line[0..end]).lower()
+    let word: str = line[0..end].clone()
+    let name: str = base_name(word).lower().clone()
     for known in ["claude", "codex", "gemini", "opencode"] {
         if name == known || name == "$known.exe" || name == "$known.cmd" || name == "$known.ps1" {
             return .Some(known.clone())

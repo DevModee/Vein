@@ -16,20 +16,39 @@ test "agentes por nombre de comando" {
 }
 
 test "la integración no deja interpolaciones a medias" {
-    let l = launch_for(.PowerShell, "", "")
+    let l = launch_for(.PowerShell, "powershell.exe", "", "", "")
     assert l.args[3].contains("$$function:prompt")
     assert l.args[3].contains("]133;C")
     assert !l.args[3].contains("\"")
-    let c = launch_for(.Cmd, "", "")
+    let c = launch_for(.Cmd, "cmd.exe", "", "", "")
     assert c.env[0].1.starts_with("$$E]133;D")
-    let w = launch_for(.Wsl, "/srv", "FOO/p")
+    let w = launch_for(.Wsl, "wsl.exe", "/srv", "", "FOO/p")
     assert w.args == ["--cd", "/srv"]
     assert w.env[1].1.starts_with("FOO/p:TERM")
 }
 
 test "cada shell vuelve de su etiqueta" {
-    for s in [Shell.Pwsh, Shell.PowerShell, Shell.Cmd, Shell.Wsl] {
+    for s in ALL_SHELLS {
         assert shell_from_tag(s.tag()) == .Some(s)
     }
-    assert shell_from_tag("fish") is .None
+    assert shell_from_tag("nada") is .None
+}
+
+test "las shells de Unix cargan la integración" {
+    assert launch_for(.Bash, "/bin/bash", "", "/d/shell", "").args == ["--rcfile", "/d/shell/bashrc", "-i"]
+    assert launch_for(.Zsh, "/bin/zsh", "", "/d/shell", "").env[0].1 == "/d/shell/zsh"
+    assert launch_for(.Zsh, "/bin/zsh", "", "", "").env.len() == 0
+}
+
+test "los scripts respetan la configuración del usuario" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vein")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path().clone()
+        let dir = write_hooks(root, "/home/ana")
+        assert dir == "$root/shell"
+        let rc = std.sys.Fs.read_text("$dir/zsh/.zshrc")?
+        assert rc.contains(". '/home/ana/.zshrc'")
+        assert rc.contains("133;")
+    }
 }
