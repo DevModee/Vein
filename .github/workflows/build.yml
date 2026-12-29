@@ -19,7 +19,6 @@ env:
 
 jobs:
   windows:
-    # The newer MSVC of windows-2025 breaks ui.desktop: https://github.com/anomalyco/blood/issues/214
     runs-on: windows-2022
     timeout-minutes: 45
     defaults:
@@ -27,6 +26,12 @@ jobs:
         shell: pwsh
     steps:
       - uses: actions/checkout@v4
+      - name: Choose the Windows SDK
+        # wchar.h of 10.0.26100 brings inline assembly, which Blood refuses: https://github.com/anomalyco/blood/issues/214
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          Set-Content "$env:RUNNER_TEMP\env.bat" "@call `"$vs\VC\Auxiliary\Build\vcvars64.bat`" 10.0.22621.0 >nul", "@echo INCLUDE=%INCLUDE%", "@echo LIB=%LIB%"
+          cmd /c "$env:RUNNER_TEMP\env.bat" >> $env:GITHUB_ENV
       - name: Install Blood
         run: |
           Invoke-WebRequest "https://raw.githubusercontent.com/anomalyco/blood/v$env:BLOOD_VERSION/tools/install/install.ps1" -OutFile "$env:RUNNER_TEMP\install-blood.ps1"
