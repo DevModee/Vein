@@ -18,11 +18,15 @@ pub struct Faces {
     pub bold_italic: u8 = MONO,
 }
 
-/// Carpeta con los archivos de letra: la que deja el instalador, o la del repositorio.
-pub fn font_dir(data: str) -> str needs { std.sys.Fs, std.sys.FsSys } {
+/// Carpeta con los archivos de letra: la que viene con el programa, la que deja el instalador o la del repositorio.
+pub fn font_dir(data: str) -> str needs { std.sys.Fs, std.sys.FsSys, std.sys.Process } {
     let flavor = std.path.host_flavor()
     let here = (try std.sys.cwd()).ok() ?? "."
-    for dir in [std.path.join_in(flavor, data, "fonts"), std.path.join_in(flavor, std.path.join_in(flavor, here, "assets"), "fonts")] {
+    let exe = (try std.sys.Process.self_path()).ok() ?? ""
+    let own = (try std.path.parent_in(flavor, exe)).ok() ?? here
+    // En orden: el zip de Windows, la app de macOS, el paquete de Linux, el instalador y el repositorio.
+    for (base, rest) in [(own.clone(), "assets/fonts"), (own.clone(), "../Resources/fonts"), (own, "../share/vein/fonts"), (data.clone(), "fonts"), (here, "assets/fonts")] {
+        let dir = full_path(flavor, base, rest)
         if (try std.sys.Fs.exists(std.path.join_in(flavor, dir, "MapleMono-Medium.ttf"))).ok() ?? false { return dir.clone() }
     }
     ""
