@@ -483,6 +483,7 @@ priv fn split(mut a: App, mut r: Rig, dir: Dir) needs { Sys } {
     let id = r.fresh_id()
     let half = if dir is .Right { ui.Rect.new(0.0, 0.0, area.w / 2.0, area.h) } else { ui.Rect.new(0.0, 0.0, area.w, area.h / 2.0) }
     spawn_pane(mut a, mut r, id, a.panes[i].shell, a.panes[i].cwd.clone(), half)
+    begin_glide(mut a)
     let _ = a.veins[a.active].tree.split(a.veins[a.active].focus, dir, id)
     a.veins[a.active].focus = id
     relayout(mut a, mut r)
@@ -559,7 +560,7 @@ pub fn run(mut a: App, mut r: Rig, act: Action) needs { Sys } {
         }
         .Copy => copy(mut a, mut r),
         .Paste => paste(mut a, mut r),
-        .Sidebar => { a.sidebar = !a.sidebar; relayout(mut a, mut r) }
+        .Sidebar => { begin_glide(mut a); a.sidebar = !a.sidebar; relayout(mut a, mut r) }
         .Palette | .Usage | .Closed | .OpenIn => {
             close_find(mut a)
             a.query = ""

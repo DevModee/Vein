@@ -167,7 +167,7 @@ priv fn open_app(home: str, data: str, folder: Option<str>, session: str, can_wr
     let a = App {
         veins: [], active: 0, panes: [], shells: move shells, commands: [], home: home.clone(), mac,
         prefs: move prefs, look, fonts: [], ui_fonts: [], section: .Appearance, field: .None, capture: .None,
-        win_w: w, win_h: h, focused: true, sidebar: true, filter: .All, agents: detect_agents(), logos: [], logo_px: 0, closed: [], dirs: [], dirs_for: "", overlay: .None, query: "", picked: 0, hits: [],
+        win_w: w, win_h: h, focused: true, sidebar: true, filter: .All, agents: detect_agents(), logos: [], logo_px: 0, closed: [], dirs: [], dirs_for: "", overlay: .None, usage_last: false, glide: Glide {}, query: "", picked: 0, hits: [],
         find: .None, usage: Usage {}, range: 1, today: 0, font, metrics, faces, now: std.sys.Clock.now(),
         toast: "", toast_until: 0, pending: [], dirty: true,
     }
@@ -224,6 +224,8 @@ priv fn loop_until_quit(mut a: App, mut r: Rig, session: str) needs { Sys, Win32
             if acts.len() > 0 { apply(mut a, mut r, id, move acts) }
         }
         list_dirs(mut a)
+        if a.overlay is .Usage { a.usage_last = true } else if a.overlay is .Settings { a.usage_last = false }
+        if a.gliding() { a.dirty = true } else if a.glide.at > 0 { a.glide = Glide {}; a.dirty = true }
         if a.overlay is .Usage { reading = read_usage(mut a, index, reading) } else { reading = false }
         let visible: Vec<u64> = if a.active < a.veins.len() { a.veins[a.active].tree.leaves() } else { [] }
         let want = a.dirty || frames < WARMUP_FRAMES || r.scene.wants_frame_now() || r.sh.has_pending_submit()
@@ -252,6 +254,8 @@ priv fn loop_until_quit(mut a: App, mut r: Rig, session: str) needs { Sys, Win32
                 }
             }
             a.dirty = false
+            // Sin la hora, las transiciones de la escena se quedan en el primer cuadro.
+            if frames == 0 { r.scene.rebase_clock(a.now) } else { r.scene.input_with(mut a, .Tick { now_ns: a.now }, draw, on_msg) }
             r.scene.invalidate()
             let kind = r.scene.step_host_with(a, mut r.sh, draw)
             if !(kind is .Idle) || r.sh.has_pending_submit() {
@@ -278,7 +282,7 @@ priv fn loop_until_quit(mut a: App, mut r: Rig, session: str) needs { Sys, Win32
             }
         }
         let quiet = elapsed(r.last_io, a.now)
-        let wait: u64 = if reading && !(a.usage.phase is .Done) { 0 } else if want { 1 } else if quiet < 200_000_000 { 1 } else if a.focused { 8 } else { 25 }
+        let wait: u64 = if reading && !(a.usage.phase is .Done) { 0 } else if want || a.gliding() || r.scene.wants_frame_now() { 1 } else if quiet < 200_000_000 { 1 } else if a.focused { 8 } else { 25 }
         let n: u64 = {
             let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut evs, 0, EVENTS)
             // Así también se redibuja mientras se arrastra el borde de la ventana.

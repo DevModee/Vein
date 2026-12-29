@@ -339,6 +339,7 @@ priv fn on_exit(mut a: App, mut r: Rig, id: u64) needs { Sys } {
 pub fn close_pane(mut a: App, mut r: Rig, id: u64) needs { Sys } {
     for v in 0..a.veins.len() {
         if !a.veins[v].tree.contains(id) { continue }
+        if v == a.active { begin_glide(mut a) }
         if !a.veins[v].tree.remove(id) {
             close_vein(mut a, mut r, a.veins[v].id)
             return
@@ -352,6 +353,7 @@ pub fn close_pane(mut a: App, mut r: Rig, id: u64) needs { Sys } {
 
 pub fn close_vein(mut a: App, mut r: Rig, id: u64) needs { Sys } {
     let .Some(v) = a.vein_ix(id) else { return }
+    a.glide = Glide {}
     a.remember(v)
     for pane in a.veins[v].tree.leaves() { drop_pane(mut a, mut r, pane) }
     let _ = try a.veins.remove(v)
