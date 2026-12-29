@@ -190,3 +190,13 @@ pub fn short_path(path: str, home: str, max: u64) -> str {
     }
     p
 }
+
+/// Ruta de la carpeta que avisa la shell, que puede venir como `file://equipo/ruta`. Vacía si no es válida.
+pub fn folder_of(raw: str, windows: bool) -> str {
+    let path = ui.terminal.strip_file_uri_cwd(raw)
+    if windows && path.len() > 2 && path.byte(0) == '/' && path.byte(2) == ':' {
+        let bare: str = path[1..path.len()].clone()
+        return std.text.replace(bare, "/", "\\")
+    }
+    path
+}

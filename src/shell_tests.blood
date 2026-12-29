@@ -53,3 +53,10 @@ test "la carpeta pedida puede ser absoluta o relativa" {
     assert full_path(.Posix, "/home/ana", "repo") == "/home/ana/repo"
     assert full_path(.Posix, "/home/ana", "/etc") == "/etc"
 }
+
+test "la carpeta que avisa la shell queda como ruta" {
+    assert folder_of("file://pc/home/ana/mi%20app", false) == "/home/ana/mi app"
+    assert folder_of("/home/ana", false) == "/home/ana"
+    assert folder_of("file://pc/C:/Dev", true) == "C:\\Dev"
+    assert folder_of("C:\\Dev", true) == "C:\\Dev"
+}

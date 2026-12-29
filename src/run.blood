@@ -177,8 +177,9 @@ pub fn apply(mut a: App, mut r: Rig, pane: u64, move acts: Vec<ui.terminal.PaneA
                     a.dirty = true
                 }
             }
-            .CwdChanged(c) => {
-                if a.pane_ix(pane) is .Some(i) {
+            .CwdChanged(raw) => {
+                let c = folder_of(raw, std.os.target() is .Windows)
+                if !c.is_empty() && a.pane_ix(pane) is .Some(i) {
                     if a.panes[i].cwd != c { a.panes[i].project = project_of(c) }
                     a.panes[i].cwd = move c
                     a.dirty = true
