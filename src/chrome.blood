@@ -76,7 +76,7 @@ pub fn icon_button(a: App, mut v: ui.View<Msg>, key: str, icon: str, label: str,
 }
 
 pub fn symbol(mut v: ui.View<Msg>, name: str, size: f32, color: u32) {
-    v.system_symbol("i", name, size + 5.0, size, 0u8, .Color { color: ink(color) })
+    if std.os.target() is .Linux { draw_icon(mut v, name, size + 3.0, color) } else { v.system_symbol("i", name, size + 5.0, size, 0u8, .Color { color: ink(color) }) }
     v.decorative()
 }
 
