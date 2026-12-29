@@ -17,6 +17,12 @@ pub struct SavedNode {
 @derive(std.Json, Eq, Show)
 pub struct SavedVein { pub id: u64, pub name: str, pub focus: u64, pub root: u64, pub nodes: Vec<SavedNode> }
 
+/// Una vena que se cerró: alcanza para volver a abrirla.
+@derive(std.Json, Eq, Show)
+pub struct Closed { pub title: str, pub vein: SavedVein, pub panes: Vec<SavedPane> }
+
+priv const CLOSED_MAX: u64 = 20
+
 @derive(std.Json, Eq, Show)
 pub struct Saved {
     pub version: u64,
@@ -27,6 +33,7 @@ pub struct Saved {
     pub height: f64,
     pub veins: Vec<SavedVein>,
     pub panes: Vec<SavedPane>,
+    pub closed: Vec<Closed> = [],
 }
 
 priv fn save_node(n: Node) -> SavedNode {
@@ -38,18 +45,33 @@ priv fn save_node(n: Node) -> SavedNode {
     }
 }
 
+priv fn save_vein(v: Vein) -> SavedVein {
+    let nodes: Vec<SavedNode> = []
+    for n in v.tree.nodes { nodes.push(save_node(n)) }
+    SavedVein { id: v.id, name: v.name.clone(), focus: v.focus, root: v.tree.root, nodes: move nodes }
+}
+
+/// Guarda una vena que se está por cerrar; quedan las últimas.
+pub fn App.remember(mut a: App, at: u64) {
+    let v = a.veins[at]
+    let panes: Vec<SavedPane> = []
+    for id in v.tree.leaves() {
+        if a.pane_ix(id) is .Some(i) { panes.push(SavedPane { id, shell: a.panes[i].shell.tag(), cwd: a.panes[i].cwd.clone() }) }
+    }
+    let one = Closed { title: a.vein_title(v), vein: save_vein(v), panes: move panes }
+    let list: Vec<Closed> = [move one]
+    for c in a.closed { if list.len() < CLOSED_MAX { list.push(c.clone()) } }
+    a.closed = move list
+}
+
 pub fn snapshot(a: App) -> Saved {
     let veins: Vec<SavedVein> = []
-    for v in a.veins {
-        let nodes: Vec<SavedNode> = []
-        for n in v.tree.nodes { nodes.push(save_node(n)) }
-        veins.push(SavedVein { id: v.id, name: v.name.clone(), focus: v.focus, root: v.tree.root, nodes: move nodes })
-    }
+    for v in a.veins { veins.push(save_vein(v)) }
     let panes: Vec<SavedPane> = []
     for p in a.panes { panes.push(SavedPane { id: p.id, shell: p.shell.tag(), cwd: p.cwd.clone() }) }
     Saved {
         version: 1, active: a.active, sidebar: a.sidebar, font: a.font.to_f64(),
-        width: a.win_w.to_f64(), height: a.win_h.to_f64(), veins: move veins, panes: move panes,
+        width: a.win_w.to_f64(), height: a.win_h.to_f64(), veins: move veins, panes: move panes, closed: a.closed.clone(),
     }
 }
 

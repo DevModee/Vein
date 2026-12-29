@@ -40,9 +40,12 @@ test "guardar y leer la sesión" {
         let tmp = std.test.TempDir.with_prefix("vein")?
         defer std.test.TempDir.close_quiet(move tmp)
         let path = "${tmp.path()}/sesion.json"
-        let s = Saved { version: 1, active: 0, sidebar: true, font: 13.0, width: 900.0, height: 600.0, veins: [saved_vein()], panes: saved_panes() }
+        let s = Saved { version: 1, active: 0, sidebar: true, font: 13.0, width: 900.0, height: 600.0, veins: [saved_vein()], panes: saved_panes(), closed: [Closed { title: "repo", vein: saved_vein(), panes: saved_panes() }] }
         store(path, std.json.encode_pretty(s))?
-        assert load(path) == .Some(s)
+        assert load(path) == .Some(s.clone())
+        // Un archivo de antes de que existieran las cerradas.
+        store(path, "{\"version\":1,\"active\":0,\"sidebar\":true,\"font\":13,\"width\":900,\"height\":600,\"veins\":[{\"id\":1,\"name\":\"\",\"focus\":7,\"root\":0,\"nodes\":[]}],\"panes\":[]}")?
+        assert load(path) is .Some(x) && x.closed.is_empty()
         store(path, "{\"version\": 1, ")?
         assert load(path) is .None
         assert load("$path.otra") is .None
