@@ -21,7 +21,7 @@ pub enum Hint { None, Busy, Ready }
 priv const MS: u64 = 1_000_000
 /// Un comando más corto que esto no llega a mostrarse como trabajo.
 pub const SETTLE_NS: u64 = 200 * MS
-/// Una app de pantalla completa que no dibuja en este tiempo está esperando.
+/// Una app con interfaz propia que no dibuja en este tiempo está esperando.
 pub const QUIET_NS: u64 = 4_000 * MS
 
 @derive(Copy, Eq, Show)
@@ -32,6 +32,8 @@ pub struct Activity {
     pub attention: bool = false,
     pub hint: Hint = .None,
     pub full_screen: bool = false,
+    /// El programa escondió el cursor: dibuja su propia interfaz aunque no use la pantalla alterna.
+    pub own_ui: bool = false,
     pub ended: bool = false,
     pub code: Option<i32> = .None,
     pub took_ns: u64 = 0,
@@ -83,7 +85,7 @@ pub fn Activity.pulse(a: Activity, now: u64) -> Pulse {
     if !a.running || elapsed(a.since_ns, now) < SETTLE_NS { return .Idle }
     if a.hint is .Busy { return .Working }
     if a.attention || a.hint is .Ready { return .Waiting }
-    if a.full_screen && elapsed(a.last_out_ns, now) > QUIET_NS { return .Waiting }
+    if (a.full_screen || a.own_ui) && elapsed(a.last_out_ns, now) > QUIET_NS { return .Waiting }
     .Working
 }
 

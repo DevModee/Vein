@@ -46,6 +46,14 @@ test "una app de pantalla completa callada espera" {
     assert a.pulse(9 * S) == .Waiting
 }
 
+test "una pregunta en pantalla espera, un comando mudo sigue trabajando" {
+    let a = Activity {}
+    a.on_mark(.Start, S)
+    assert a.pulse(60 * S) == .Working
+    a.own_ui = true
+    assert a.pulse(60 * S) == .Waiting
+}
+
 test "duraciones legibles" {
     assert took(4 * S) == "4 s"
     assert took(125 * S) == "2 min 5 s"

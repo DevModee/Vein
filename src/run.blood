@@ -283,6 +283,7 @@ pub fn pump(mut a: App, mut r: Rig) needs { Sys } {
             for m in marks { a.panes[p].act.on_mark(m, a.now) }
             a.panes[p].act.last_out_ns = a.now
             a.panes[p].act.full_screen = a.panes[p].state.term.is_alt_screen()
+            a.panes[p].act.own_ui = !a.panes[p].state.term.modes.cursor_visible
             if a.panes[p].act.running && a.panes[p].command.is_empty() {
                 a.panes[p].command = typed_command(a.panes[p].state.term)
             } else if !a.panes[p].act.running {
