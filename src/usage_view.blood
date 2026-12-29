@@ -2,14 +2,11 @@
 namespace vein
 
 priv const CONTENT_W: f32 = 1160.0
-priv const INPUT_INK: u32 = 0x5A5452
-priv const OUTPUT_INK: u32 = 0xC9474C
 priv const CLAUDE_INK: u32 = 0xD97757
-priv const CODEX_INK: u32 = 0xB9B2AA
 priv const GAP: f32 = 14.0
 
 pub fn range_days(r: u64) -> u64 { match r { 0 => 7, 1 => 30, 2 => 90, _ => 0 } }
-priv fn range_name(r: u64) -> str { match r { 0 => "7 días", 1 => "30 días", 2 => "90 días", _ => "Todo" } }
+priv fn range_name(a: App, r: u64) -> str { a.t(match r { 0 => "7 days", 1 => "30 days", 2 => "90 days", _ => "All time" }) }
 
 pub fn draw_usage(a: App, mut v: ui.View<Msg>) {
     let w = std.f32.min(CONTENT_W, a.win_w - 56.0)
@@ -17,15 +14,15 @@ pub fn draw_usage(a: App, mut v: ui.View<Msg>) {
     let wide = w >= 820.0
     let left = if wide { std.f32.floor((w - 40.0) * 0.55) } else { w }
     let right = if wide { w - 40.0 - left } else { w }
-    let back = v.style(ui.Style { bg: .Some(ink(C_BG)), overlay: true, fade_enter: true })
+    let back = v.style(ui.Style { bg: .Some(ink(a.look.bg)), overlay: true })
     v.col("usage", ui.Box { style: back, w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 0.0, top: TOP_H, right: 0.0, bottom: 0.0 } }) { mut v =>
         let side = std.f32.max(0.0, std.f32.floor((a.win_w - w) / 2.0))
         v.scroll("page", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(side, 0.0) }) { mut v =>
             v.col("u", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 30.0, pad: ui.Insets.xy(0.0, 14.0) }) { mut v =>
                 draw_head(a, s, mut v)
                 if s.total.turns == 0 { draw_empty(a, mut v) } else {
-                    draw_cards(s, mut v, w)
-                    pair(mut v, "one", wide, |mut v| draw_days(s, mut v, left), |mut v| draw_heat(s, mut v, right))
+                    draw_cards(a, s, mut v, w)
+                    pair(mut v, "one", wide, |mut v| draw_days(a, s, mut v, left), |mut v| draw_heat(a, s, mut v, right))
                     pair(mut v, "two", wide, |mut v| draw_models(a, s, mut v, left), |mut v| draw_who(a, s, mut v, right))
                 }
                 draw_source(a, mut v)
@@ -47,95 +44,95 @@ priv fn pair(mut v: ui.View<Msg>, key: str, wide: bool, one: |mut ui.View<Msg>| 
 priv fn draw_head(a: App, s: Summary, mut v: ui.View<Msg>) {
     v.row("head", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 12.0 }) { mut v =>
         v.col("t", ui.Box { w: .Hug, h: .Hug, gap: 3.0 }) { mut v =>
-            let t = txt(mut v, C_TEXT, 17.0, UI_MEDIUM)
-            v.text("t", "Uso de agentes", t)
-            let d = txt(mut v, C_MUTED, FONT_UI, UI_REGULAR)
-            v.text("d", "${date_text(s.first_day)} a hoy", d)
+            let t = txt(mut v, a.look.text, 17.0, UI_MEDIUM)
+            v.text("t", a.t("Agent usage"), t)
+            let d = txt(mut v, a.look.muted, FONT_UI, UI_REGULAR)
+            v.text("d", a.t1("{} to today", date_text(a, s.first_day)), d)
         }
         v.space()
-        let bar = v.style(ui.Style { radius: R_SMALL, bg: .Some(ink(C_CONTROL)) })
+        let bar = v.style(ui.Style { radius: a.look.r_small, bg: .Some(ink(a.look.control)) })
         v.row("ranges", ui.Box { style: bar, w: .Hug, h: .Fixed { pt: 30.0 }, align: .Center, gap: 2.0, pad: ui.Insets.all(2.0) }) { mut v =>
             for r in 0u64..4u64 {
                 let on = a.range == r
-                let st = v.style(ui.Style { radius: 6.0, bg: if on { .Some(ink(C_SELECTED)) } else { .None }, hover_bg: .Some(ink(C_SELECTED)) })
+                let st = v.style(ui.Style { radius: a.look.r_small * 0.75, bg: if on { .Some(ink(a.look.selected)) } else { .None }, hover_bg: .Some(ink(a.look.selected)) })
                 v.row_at("r", r, ui.Box { style: st, w: .Hug, h: .Fill, align: .Center, pad: ui.Insets.xy(11.0, 0.0) }) { mut v =>
-                    let c = txt(mut v, if on { C_TEXT } else { C_MUTED }, FONT_UI, UI_REGULAR)
-                    v.text("t", range_name(r), c)
+                    let c = txt(mut v, if on { a.look.text } else { a.look.muted }, FONT_UI, UI_REGULAR)
+                    v.text("t", range_name(a, r), c)
                 }
                 v.on_click(.Range(r))
-                v.describe(0u8, range_name(r))
+                v.describe(0u8, range_name(a, r))
             }
         }
-        let esc = v.style(ui.Style { radius: 6.0, bg: .Some(ink(C_CONTROL)), hover_bg: .Some(ink(C_SELECTED)) })
+        let esc = v.style(ui.Style { radius: a.look.r_small * 0.75, bg: .Some(ink(a.look.control)), hover_bg: .Some(ink(a.look.selected)) })
         v.row("esc", ui.Box { style: esc, w: .Hug, h: .Fixed { pt: 24.0 }, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
-            let t = txt(mut v, C_MUTED, FONT_SMALL, UI_REGULAR)
+            let t = txt(mut v, a.look.muted, FONT_SMALL, UI_REGULAR)
             v.text("t", "esc", t)
         }
         v.on_click(.Dismiss)
-        v.describe(0u8, "Cerrar")
+        v.describe(0u8, a.t("Close"))
     }
 }
 
 priv fn draw_empty(a: App, mut v: ui.View<Msg>) {
-    let text: str = if !(a.usage.phase is .Done) { "Leyendo los registros…" }
-        else if a.usage.rows.len() > 0 { "No hubo actividad en este período." }
-        else { "No hay registros de Claude Code ni de Codex en este equipo." }
-    let t = txt(mut v, C_MUTED, FONT_UI, UI_REGULAR)
+    let text: str = if !(a.usage.phase is .Done) { a.t("Reading the logs…") }
+        else if a.usage.rows.len() > 0 { a.t("No activity in this period.") }
+        else { a.t("There are no Claude Code or Codex logs on this computer.") }
+    let t = txt(mut v, a.look.muted, FONT_UI, UI_REGULAR)
     v.row("empty", ui.Box { w: .Fill, h: .Fixed { pt: 260.0 }, align: .Center, justify: .Center }) { mut v => v.text("t", text, t) }
 }
 
 priv struct Card { label: str, value: str, note: str, delta: str, line: Vec<u64> }
 
-priv fn draw_cards(s: Summary, mut v: ui.View<Msg>, w: f32) {
+priv fn draw_cards(a: App, s: Summary, mut v: ui.View<Msg>, w: f32) {
     let ins: Vec<u64> = []
     let outs: Vec<u64> = []
     let turns: Vec<u64> = []
     for b in s.bars { ins.push(b.input()); outs.push(b.out); turns.push(b.turns) }
     let t = s.total
     let cards: Vec<Card> = [
-        Card { label: "Tokens de entrada", value: compact(t.input()), note: "${t.cached * 100 / std.num.max<u64>(1, t.input())} % de la caché", delta: change(t.input(), s.before.input()), line: move ins },
-        Card { label: "Tokens de salida", value: compact(t.out), note: "${compact(t.out / std.num.max<u64>(1, t.turns))} por respuesta", delta: change(t.out, s.before.out), line: move outs },
-        Card { label: "Respuestas", value: compact(t.turns), note: "${compact(t.turns / std.num.max<u64>(1, s.active_days))} por día activo", delta: change(t.turns, s.before.turns), line: move turns },
-        Card { label: "Horas con actividad", value: "${s.hours_all} h", note: "${s.active_days} de ${s.days} días", delta: change(s.hours_all, s.hours_before), line: s.hours.clone() },
+        Card { label: a.t("Input tokens"), value: a.short(t.input()), note: a.t1("{}% from cache", "${t.cached * 100 / std.num.max<u64>(1, t.input())}"), delta: change(t.input(), s.before.input(), a.spanish()), line: move ins },
+        Card { label: a.t("Output tokens"), value: a.short(t.out), note: a.t1("{} per reply", a.short(t.out / std.num.max<u64>(1, t.turns))), delta: change(t.out, s.before.out, a.spanish()), line: move outs },
+        Card { label: a.t("Replies"), value: a.short(t.turns), note: a.t1("{} per active day", a.short(t.turns / std.num.max<u64>(1, s.active_days))), delta: change(t.turns, s.before.turns, a.spanish()), line: move turns },
+        Card { label: a.t("Active hours"), value: "${s.hours_all} h", note: a.t2("{} of {} days", "${s.active_days}", "${s.days}"), delta: change(s.hours_all, s.hours_before, a.spanish()), line: s.hours.clone() },
     ]
     let per: u64 = if w >= 820.0 { 4 } else { 2 }
     let cw = std.f32.floor((w - GAP * (per - 1).to_f32()) / per.to_f32())
     v.col("cards", ui.Box { w: .Fill, h: .Hug, gap: GAP }) { mut v =>
         for r in 0..4 / per {
             v.row_at("cr", r, ui.Box { w: .Fill, h: .Hug, gap: GAP }) { mut v =>
-                for i in r * per..(r + 1) * per { draw_card(cards[i], mut v, i, cw) }
+                for i in r * per..(r + 1) * per { draw_card(a, cards[i], mut v, i, cw) }
             }
         }
     }
 }
 
-priv fn draw_card(c: Card, mut v: ui.View<Msg>, i: u64, w: f32) {
-    let st = v.style(ui.Style { radius: 12.0, bg: .Some(ink(C_SURFACE)) })
+priv fn draw_card(a: App, c: Card, mut v: ui.View<Msg>, i: u64, w: f32) {
+    let st = v.style(ui.Style { radius: a.look.r_small * 1.5, bg: .Some(ink(a.look.surface)) })
     v.col_at("card", i, ui.Box { style: st, w: .Fixed { pt: w }, h: .Hug, gap: 5.0, pad: ui.Insets.all(14.0) }) { mut v =>
         v.row("l", ui.Box { w: .Fill, h: .Fixed { pt: 18.0 }, align: .Center }) { mut v =>
-            let t = txt(mut v, C_MUTED, FONT_SMALL, UI_REGULAR)
+            let t = txt(mut v, a.look.muted, FONT_SMALL, UI_REGULAR)
             v.text("t", c.label, t)
             v.space()
             if !c.delta.is_empty() {
                 let up = c.delta.starts_with("+")
-                let chip = v.style(ui.Style { radius: 9.0, bg: .Some(ink(if up { 0x10231A } else { C_SELECTED })) })
+                let chip = v.style(ui.Style { radius: 9.0, bg: .Some(ink(if up { mix(a.look.surface, a.look.good, 0.18) } else { a.look.selected })) })
                 v.row("d", ui.Box { style: chip, w: .Hug, h: .Fixed { pt: 18.0 }, align: .Center, pad: ui.Insets.xy(7.0, 0.0) }) { mut v =>
-                    let d = txt(mut v, if up { C_GREEN } else { C_MUTED }, FONT_SMALL, UI_REGULAR)
+                    let d = txt(mut v, if up { a.look.good } else { a.look.muted }, FONT_SMALL, UI_REGULAR)
                     v.text("t", c.delta, d)
                 }
             }
         }
-        let big = txt(mut v, C_TEXT, 25.0, UI_MEDIUM)
+        let big = txt(mut v, a.look.text, 25.0, UI_MEDIUM)
         v.text("n", c.value, big)
-        let small = txt(mut v, C_MUTED, FONT_SMALL, UI_REGULAR)
+        let small = txt(mut v, a.look.muted, FONT_SMALL, UI_REGULAR)
         v.text("s", c.note, small)
         v.spacer("g", .Fill, .Fixed { pt: 3.0 })
-        columns(mut v, "line", c.line.view_of(), w - 28.0, 22.0, INPUT_INK, false)
+        columns(a, mut v, "line", c.line.view_of(), w - 28.0, 22.0, a.look.bar, false)
     }
 }
 
 /// Columnas que crecen hacia arriba, o hacia abajo con `down`.
-priv fn columns(mut v: ui.View<Msg>, key: str, vals: [u64], w: f32, h: f32, color: u32, down: bool) {
+priv fn columns(a: App, mut v: ui.View<Msg>, key: str, vals: [u64], w: f32, h: f32, color: u32, down: bool) {
     let top: u64 = 1
     for x in vals { if x > top { top = x } }
     let slot = w / vals.len.to_f32()
@@ -152,23 +149,24 @@ priv fn columns(mut v: ui.View<Msg>, key: str, vals: [u64], w: f32, h: f32, colo
 
 priv fn share(x: u64, top: u64) -> f32 { x.to_f64().to_f32() / top.to_f64().to_f32() }
 
-pub fn date_text(day: u64) -> str {
+pub fn date_text(a: App, day: u64) -> str {
     let (d, m) = day_month(day)
-    let names: [str; 12] = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
-    "$d ${names[m - 1]}"
+    let en: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    let es: [str; 12] = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
+    if a.spanish() { "$d ${es[m - 1]}" } else { "${en[m - 1]} $d" }
 }
 
-priv fn bar_day(s: Summary, i: u64) -> str {
+priv fn bar_day(a: App, s: Summary, i: u64) -> str {
     let from = s.first_day + i * s.span
-    if s.span == 1 { date_text(from) } else { "${date_text(from)} a ${date_text(from + s.span - 1)}" }
+    if s.span == 1 { date_text(a, from) } else { a.t2("{} to {}", date_text(a, from), date_text(a, from + s.span - 1)) }
 }
 
-priv fn section(mut v: ui.View<Msg>, title: str, note: str) {
+priv fn section(a: App, mut v: ui.View<Msg>, title: str, note: str) {
     v.row("title", ui.Box { w: .Fill, h: .Hug, align: .Center, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 4.0 } }) { mut v =>
-        let t = txt(mut v, C_TEXT, FONT_UI, UI_MEDIUM)
+        let t = txt(mut v, a.look.text, FONT_UI, UI_MEDIUM)
         v.text("t", title, t)
         v.space()
-        let n = txt(mut v, C_MUTED, FONT_SMALL, UI_REGULAR)
+        let n = txt(mut v, a.look.muted, FONT_SMALL, UI_REGULAR)
         v.text("n", note, n)
     }
 }
@@ -178,14 +176,14 @@ priv const UP_H: f32 = 96.0
 priv const DOWN_H: f32 = 50.0
 
 /// Entrada hacia arriba y salida hacia abajo, cada una con su propia escala.
-priv fn draw_days(s: Summary, mut v: ui.View<Msg>, w: f32) {
+priv fn draw_days(a: App, s: Summary, mut v: ui.View<Msg>, w: f32) {
     v.col("days", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 6.0 }) { mut v =>
         let slot = (w - SIDE_W) / s.bars.len().to_f32()
-        let note: str = "${s.active_days} de ${s.days} días con agentes, ${compact((s.total.input() + s.total.out) / std.num.max<u64>(1, s.active_days))} por día"
+        let note: str = a.t2("{} days with agents, {} per day", "${s.active_days}", a.short((s.total.input() + s.total.out) / std.num.max<u64>(1, s.active_days)))
         for i in 0..s.bars.len() {
-            if v.is_hovered(v.id_at("day", i)) { note = "${bar_day(s, i)}: ${compact(s.bars[i].input())} de entrada, ${compact(s.bars[i].out)} de salida" }
+            if v.is_hovered(v.id_at("day", i)) { note = "${bar_day(a, s, i)}: ${a.t2("{} in, {} out", a.short(s.bars[i].input()), a.short(s.bars[i].out))}" }
         }
-        section(mut v, "Tokens por día", note)
+        section(a, mut v, a.t("Tokens per day"), note)
         let ins: Vec<u64> = []
         let outs: Vec<u64> = []
         let (top_in, top_out): (u64, u64) = (0, 0)
@@ -197,60 +195,62 @@ priv fn draw_days(s: Summary, mut v: ui.View<Msg>, w: f32) {
         }
         v.row("plot", ui.Box { w: .Fill, h: .Fixed { pt: UP_H + DOWN_H + 1.0 } }) { mut v =>
             v.col("scale", ui.Box { w: .Fixed { pt: SIDE_W }, h: .Fill }) { mut v =>
-                scale_label(mut v, "in", compact(top_in), "entrada", C_MUTED)
+                scale_label(a, mut v, "in", a.short(top_in), a.t("input"), a.look.muted)
                 v.space()
-                scale_label(mut v, "out", compact(top_out), "salida", OUTPUT_INK)
+                scale_label(a, mut v, "out", a.short(top_out), a.t("output"), a.look.accent)
             }
             v.stack("both", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 v.col("cols", ui.Box { w: .Fill, h: .Fill, gap: 1.0 }) { mut v =>
-                    columns(mut v, "up", ins.view_of(), w - SIDE_W, UP_H, INPUT_INK, false)
-                    columns(mut v, "down", outs.view_of(), w - SIDE_W, DOWN_H, OUTPUT_INK, true)
+                    columns(a, mut v, "up", ins.view_of(), w - SIDE_W, UP_H, a.look.bar, false)
+                    columns(a, mut v, "down", outs.view_of(), w - SIDE_W, DOWN_H, a.look.accent, true)
                 }
                 // Zonas invisibles, más anchas que las barras, para leer cada día con el mouse.
                 v.row("zones", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                    let hot = v.style(ui.Style { hover_bg: .Some(ui.Color.from_rgb(0xFFFFFF, 0.05)) })
+                    let hot = v.style(ui.Style { hover_bg: .Some(ui.Color.from_rgb(a.look.text, 0.05)) })
                     for i in 0..s.bars.len() {
                         v.stack_at("day", i, ui.Box { style: hot, w: .Fixed { pt: slot }, h: .Fill }) { mut _ => }
-                        v.describe(0u8, "${bar_day(s, i)}: ${compact(s.bars[i].input())} de entrada, ${compact(s.bars[i].out)} de salida")
+                        v.describe(0u8, "${bar_day(a, s, i)}: ${a.t2("{} in, {} out", a.short(s.bars[i].input()), a.short(s.bars[i].out))}")
                     }
                 }
             }
         }
         v.row("axis", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: SIDE_W, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-            let t = txt(mut v, C_FAINT, FONT_SMALL, UI_REGULAR)
-            v.text("a", date_text(s.first_day), t)
+            let t = txt(mut v, a.look.faint, FONT_SMALL, UI_REGULAR)
+            v.text("a", date_text(a, s.first_day), t)
             v.space()
-            v.text("m", date_text(s.first_day + s.days / 2), t)
+            v.text("m", date_text(a, s.first_day + s.days / 2), t)
             v.space()
-            v.text("b", "hoy", t)
+            v.text("b", a.t("today"), t)
         }
     }
 }
 
-priv fn scale_label(mut v: ui.View<Msg>, key: str, n: str, what: str, color: u32) {
+priv fn scale_label(a: App, mut v: ui.View<Msg>, key: str, n: str, what: str, color: u32) {
     v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
-        let a = txt(mut v, C_TEXT, FONT_SMALL, UI_REGULAR)
-        v.text("n", n, a)
+        let c = txt(mut v, a.look.text, FONT_SMALL, UI_REGULAR)
+        v.text("n", n, c)
         let b = txt(mut v, color, FONT_SMALL, UI_REGULAR)
         v.text("w", what, b)
     }
 }
 
-priv fn draw_heat(s: Summary, mut v: ui.View<Msg>, w: f32) {
+priv fn draw_heat(a: App, s: Summary, mut v: ui.View<Msg>, w: f32) {
     let top: u64 = 1
     let best: u64 = 0
     for i in 0u64..168u64 { if s.heat[i] > top { top = s.heat[i]; best = i } }
-    let names: [str; 7] = ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"]
+    let en: [str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    let es: [str; 7] = ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"]
+    let names = if a.spanish() { es } else { en }
     v.col("heat", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 6.0 }) { mut v =>
-        section(mut v, "Cuándo trabajan", "más el ${names[best / 24]} a las ${best % 24}")
+        section(a, mut v, a.t("When they work"), a.t2("most on {} at {}", names[best / 24], "${best % 24}:00"))
         let step = (w - 28.0) / 24.0
-        let dim = txt(mut v, C_FAINT, FONT_SMALL, UI_REGULAR)
+        let dim = txt(mut v, a.look.faint, FONT_SMALL, UI_REGULAR)
         v.col("grid", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
             for d in 0u64..7u64 {
                 v.row_at("d", d, ui.Box { w: .Fill, h: .Fixed { pt: 19.0 }, align: .Center }) { mut v =>
                     v.row("n", ui.Box { w: .Fixed { pt: 28.0 }, h: .Hug }) { mut v => v.text("t", names[d], dim) }
                     for h in 0u64..24u64 {
-                        let st = v.style(ui.Style { bg: .Some(heat_ink(s.heat[d * 24 + h], top)), radius: 3.5 })
+                        let st = v.style(ui.Style { bg: .Some(heat_ink(a, s.heat[d * 24 + h], top)), radius: 3.5 })
                         v.row_ix(h, ui.Box { w: .Fixed { pt: step }, h: .Fill, pad: ui.Insets { left: 0.0, top: 0.0, right: 2.0, bottom: 0.0 } }) { mut v =>
                             v.rect("c", ui.Box { style: st, w: .Fill, h: .Fill })
                         }
@@ -265,57 +265,55 @@ priv fn draw_heat(s: Summary, mut v: ui.View<Msg>, w: f32) {
     }
 }
 
-/// Un solo tono: de casi negro a rojo vivo. La raíz deja ver las horas flojas.
-priv fn heat_ink(x: u64, top: u64) -> ui.Color {
-    if x == 0 { return ink(C_CONTROL) }
+/// Un solo tono: del fondo al acento. La raíz deja ver las horas flojas.
+priv fn heat_ink(a: App, x: u64, top: u64) -> ui.Color {
+    if x == 0 { return ink(a.look.control) }
     let k = std.f32.sqrt(share(x, top))
-    ui.Color.from_rgb(channel(0x3A, 0xE0, k) << 16 | channel(0x1A, 0x5C, k) << 8 | channel(0x1C, 0x5E, k), 1.0)
+    ink(mix(mix(a.look.control, a.look.accent, 0.18), a.look.accent_text, k))
 }
-
-priv fn channel(lo: u32, hi: u32, k: f32) -> u32 { (lo.to_f32() + (hi.to_f32() - lo.to_f32()) * k).to_u32() }
 
 priv const NUM_W: f32 = 76.0
 
-priv fn number(mut v: ui.View<Msg>, key: str, text: str, color: u32) {
+priv fn number(a: App, mut v: ui.View<Msg>, key: str, text: str, color: u32) {
     v.row(key, ui.Box { w: .Fixed { pt: NUM_W }, h: .Hug, justify: .End }) { mut v =>
         let t = txt(mut v, color, FONT_UI, UI_REGULAR)
         v.text("t", text, t)
     }
 }
 
-priv fn table_head(mut v: ui.View<Msg>) {
+priv fn table_head(a: App, mut v: ui.View<Msg>) {
     v.row("th", ui.Box { w: .Fill, h: .Fixed { pt: 20.0 }, align: .Center }) { mut v =>
         v.space()
-        number(mut v, "a", "entrada", C_FAINT)
-        number(mut v, "b", "salida", C_FAINT)
-        number(mut v, "c", "respuestas", C_FAINT)
+        number(a, mut v, "a", a.t("input"), a.look.faint)
+        number(a, mut v, "b", a.t("output"), a.look.faint)
+        number(a, mut v, "c", a.t("replies"), a.look.faint)
     }
 }
 
 priv fn table_row(a: App, mut v: ui.View<Msg>, i: u64, logo: Logo, name: str, t: Tally, all: u64, w: f32) {
     v.row_at("row", i, ui.Box { w: .Fill, h: .Fixed { pt: 27.0 }, align: .Center, gap: 6.0 }) { mut v =>
-        draw_logo(a, mut v, .Some(logo), .None, C_BG)
+        draw_logo(a, mut v, .Some(logo), .None, a.look.bg)
         let room = w - NUM_W * 3.0 - 48.0
         let name_w = std.f32.min(150.0, room * 0.6)
         v.row("n", ui.Box { w: .Fixed { pt: name_w }, h: .Hug }) { mut v =>
-            let n = txt(mut v, C_TEXT, FONT_UI, UI_REGULAR)
+            let n = txt(mut v, a.look.text, FONT_UI, UI_REGULAR)
             v.text("t", clip(mut v, name, ui.Font.sized(FONT_UI, UI_REGULAR), name_w), n)
         }
-        let st = v.style(ui.Style { bg: .Some(ink(if logo is .Claude { CLAUDE_INK } else { CODEX_INK })), radius: 3.0 })
+        let st = v.style(ui.Style { bg: .Some(ink(if logo is .Claude { CLAUDE_INK } else { a.look.bar_alt })), radius: 3.0 })
         let full = std.f32.max(8.0, room - name_w)
         v.rect("b", ui.Box { style: st, w: .Fixed { pt: std.f32.max(3.0, full * share(t.input() + t.out, all)) }, h: .Fixed { pt: 6.0 } })
         v.space()
-        number(mut v, "x", compact(t.input()), C_TEXT)
-        number(mut v, "y", compact(t.out), C_TEXT)
-        number(mut v, "z", compact(t.turns), C_MUTED)
+        number(a, mut v, "x", a.short(t.input()), a.look.text)
+        number(a, mut v, "y", a.short(t.out), a.look.text)
+        number(a, mut v, "z", a.short(t.turns), a.look.muted)
     }
 }
 
 priv fn draw_models(a: App, s: Summary, mut v: ui.View<Msg>, w: f32) {
     let all = std.num.max<u64>(1, s.total.input() + s.total.out)
     v.col("models", ui.Box { w: .Fixed { pt: w }, h: .Hug }) { mut v =>
-        section(mut v, "Modelos", if s.models.len() == 1 { "1 modelo" } else { "${s.models.len()} modelos" })
-        table_head(mut v)
+        section(a, mut v, a.t("Models"), if s.models.len() == 1 { a.t("1 model") } else { a.t1("{} models", "${s.models.len()}") })
+        table_head(a, mut v)
         for i in 0..std.num.min<u64>(6, s.models.len()) {
             let m = s.models[i]
             table_row(a, mut v, i, if m.codex { .OpenAi } else { .Claude }, m.name, m.t, all, w)
@@ -326,17 +324,17 @@ priv fn draw_models(a: App, s: Summary, mut v: ui.View<Msg>, w: f32) {
 priv fn draw_who(a: App, s: Summary, mut v: ui.View<Msg>, w: f32) {
     let all = std.num.max<u64>(1, s.total.input() + s.total.out)
     v.col("who", ui.Box { w: .Fixed { pt: w }, h: .Hug }) { mut v =>
-        section(mut v, "Agentes", "")
-        table_head(mut v)
+        section(a, mut v, a.t("Agents"), "")
+        table_head(a, mut v)
         if s.claude.turns > 0 { table_row(a, mut v, 0, .Claude, "Claude Code", s.claude, all, w) }
         if s.codex.turns > 0 { table_row(a, mut v, 1, .OpenAi, "Codex", s.codex, all, w) }
     }
 }
 
 priv fn draw_source(a: App, mut v: ui.View<Msg>) {
-    let t = txt(mut v, C_FAINT, FONT_SMALL, UI_REGULAR)
-    let text: str = if a.usage.phase is .Done { "Leído de ~/.claude y ~/.codex en este equipo. No sale nada de acá." }
-        else if a.usage.bytes_all > 0 { "Leyendo ${a.usage.bytes_done / 1_000_000} de ${a.usage.bytes_all / 1_000_000} MB" }
-        else { "Buscando registros" }
+    let t = txt(mut v, a.look.faint, FONT_SMALL, UI_REGULAR)
+    let text: str = if a.usage.phase is .Done { a.t("Read from ~/.claude and ~/.codex on this computer. Nothing leaves it.") }
+        else if a.usage.bytes_all > 0 { a.t2("Reading {} of {} MB", "${a.usage.bytes_done / 1_000_000}", "${a.usage.bytes_all / 1_000_000}") }
+        else { a.t("Looking for logs") }
     v.text("src", text, t)
 }

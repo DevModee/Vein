@@ -39,16 +39,18 @@ test "codex: usa el último incremento e ignora repetidos" {
 }
 
 test "números cortos" {
-    assert compact(950) == "950"
-    assert compact(12_340) == "12,3 k"
-    assert compact(3_100_000) == "3,1 M"
-    assert compact(10_287_941_131) == "10,3 mil M"
-    assert compact(160_018_605) == "160 M"
+    assert compact(950, true) == "950"
+    assert compact(12_340, true) == "12,3 k"
+    assert compact(3_100_000, true) == "3,1 M"
+    assert compact(10_287_941_131, true) == "10,3 mil M"
+    assert compact(160_018_605, true) == "160 M"
+    assert compact(12_340, false) == "12.3K" && compact(10_287_941_131, false) == "10.3B"
+    assert change(150, 100, false) == "+50%"
 }
 
 test "cambio contra el período anterior" {
-    assert change(150, 100) == "+50 %"
-    assert change(50, 100) == "-50 %"
-    assert change(50, 0) == ""
-    assert change(5_000, 100) == "+999 %"
+    assert change(150, 100, true) == "+50 %"
+    assert change(50, 100, true) == "-50 %"
+    assert change(50, 0, true) == ""
+    assert change(5_000, 100, true) == "+999 %"
 }

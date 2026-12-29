@@ -393,20 +393,21 @@ pub fn Usage.summary(u: Usage, today: u64, days: u64) -> Summary {
 }
 
 /// Cambio contra el período anterior, "+37 %". Vacío si no hay con qué comparar.
-pub fn change(now: u64, before: u64) -> str {
+pub fn change(now: u64, before: u64, es: bool) -> str {
+    let gap: str = if es { " " } else { "" }
     if before == 0 { return "" }
     if now >= before {
         let p = (now - before) * 100 / before
-        return if p > 999 { "+999 %" } else { "+$p %" }
+        return if p > 999 { "+999$gap%" } else { "+$p$gap%" }
     }
-    "-${(before - now) * 100 / before} %"
+    "-${(before - now) * 100 / before}$gap%"
 }
 
-/// "950", "12,4 k", "3,1 M", "10,3 mil M".
-pub fn compact(n: u64) -> str {
+/// "950", "12.4K", "3.1M", "10.3B"; en español "12,4 k", "3,1 M", "10,3 mil M".
+pub fn compact(n: u64, es: bool) -> str {
     if n < 1000 { return "$n" }
-    let (div, unit): (u64, str) = if n < 999_500 { (1000, "k") } else if n < 999_500_000 { (1_000_000, "M") } else { (1_000_000_000, "mil M") }
+    let (div, unit): (u64, str) = if n < 999_500 { (1000, if es { " k" } else { "K" }) } else if n < 999_500_000 { (1_000_000, if es { " M" } else { "M" }) } else { (1_000_000_000, if es { " mil M" } else { "B" }) }
     let tenths = (n * 10 + div / 2) / div
-    if tenths >= 1000 { return "${(tenths + 5) / 10} $unit" }
-    "${tenths / 10},${tenths % 10} $unit"
+    if tenths >= 1000 { return "${(tenths + 5) / 10}$unit" }
+    "${tenths / 10}${if es { "," } else { "." }}${tenths % 10}$unit"
 }
