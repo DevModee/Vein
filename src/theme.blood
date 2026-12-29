@@ -2,19 +2,29 @@
 namespace vein
 
 pub const C_BG: u32 = 0x000000
-pub const C_RAISED: u32 = 0x0E0C0B
-pub const C_HOVER: u32 = 0x151211
-pub const C_SELECTED: u32 = 0x1C1716
-pub const C_LINE: u32 = 0x211D1B
+/// Fondo de la barra lateral y de las pestañas.
+pub const C_SURFACE: u32 = 0x0C0B0B
+pub const C_CONTROL: u32 = 0x181616
+pub const C_RAISED: u32 = 0x141212
+pub const C_HOVER: u32 = 0x151313
+pub const C_SELECTED: u32 = 0x272322
+pub const C_PRESSED: u32 = 0x302B2A
+/// Única línea que se dibuja: la que separa dos paneles.
+pub const C_LINE: u32 = 0x262221
 pub const C_TEXT: u32 = 0xE9E4DC
 pub const C_MUTED: u32 = 0xA39A90
 pub const C_FAINT: u32 = 0x7A7168
 pub const C_RED: u32 = 0xB03A3F
 pub const C_RED_TEXT: u32 = 0xD8676A
-pub const C_GREEN: u32 = 0x8BA87F
+pub const C_RED_LIVE: u32 = 0xC9474C
+pub const C_GREEN: u32 = 0x5FAE6E
 
-pub const FONT_UI: f32 = 12.5
-pub const FONT_SMALL: f32 = 11.0
+pub const FONT_UI: f32 = 13.0
+pub const FONT_SMALL: f32 = 11.5
+
+pub const R_SMALL: f32 = 8.0
+pub const R_PANE: f32 = 10.0
+pub const R_PANEL: f32 = 16.0
 
 pub fn ink(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
 
@@ -31,7 +41,7 @@ pub fn terminal_theme() -> ui.terminal.Theme {
     ui.terminal.Theme {
         fg: rgb(C_TEXT),
         bg: rgb(C_BG),
-        cursor: rgb(0xC9474C),
+        cursor: rgb(C_RED_LIVE),
         cursor_text: rgb(C_BG),
         selection_bg: rgb(0x6B2A2D),
         selection_alpha: 0.75,
@@ -39,7 +49,7 @@ pub fn terminal_theme() -> ui.terminal.Theme {
         active_match_bg: rgb(0x9E2F35),
         link_color: rgb(0x9DB7D8),
         ansi: [
-            rgb(0x2A2624), rgb(0xCB5A5F), rgb(C_GREEN), rgb(0xCDA869),
+            rgb(0x2A2624), rgb(0xCB5A5F), rgb(0x8BA87F), rgb(0xCDA869),
             rgb(0x7F9CC0), rgb(0xB48FB2), rgb(0x86AFAD), rgb(0xD6D0C7),
             rgb(0x7A7168), rgb(0xE27B7D), rgb(0xA9C59C), rgb(0xE3C48E),
             rgb(0x9DB7D8), rgb(0xCDACCB), rgb(0xA6CAC7), rgb(0xF5F1EA),

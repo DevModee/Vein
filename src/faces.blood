@@ -1,0 +1,48 @@
+/// Letras de Vein: Vein Sans en la interfaz y Maple Mono, con ligaduras, en la terminal.
+namespace vein
+
+pub const UI_REGULAR: u8 = ui.FACE_USER
+pub const UI_MEDIUM: u8 = ui.FACE_USER + 1
+pub const MONO: u8 = ui.FACE_USER + 2
+priv const MONO_BOLD: u8 = ui.FACE_USER + 3
+priv const MONO_ITALIC: u8 = ui.FACE_USER + 4
+priv const MONO_BOLD_ITALIC: u8 = ui.FACE_USER + 5
+
+@derive(Copy)
+pub struct Faces {
+    pub mono: u8 = MONO,
+    pub bold: u8 = MONO,
+    pub italic: u8 = MONO,
+    pub bold_italic: u8 = MONO,
+}
+
+/// Carpeta con los archivos de letra: la que deja el instalador, o la del repositorio.
+pub fn font_dir(data: str) -> str needs { std.sys.Fs, std.sys.FsSys } {
+    let flavor = std.path.host_flavor()
+    let here = (try std.sys.cwd()).ok() ?? "."
+    for dir in [std.path.join_in(flavor, data, "fonts"), std.path.join_in(flavor, std.path.join_in(flavor, here, "assets"), "fonts")] {
+        if (try std.sys.Fs.exists(std.path.join_in(flavor, dir, "MapleMono-Medium.ttf"))).ok() ?? false { return dir.clone() }
+    }
+    ""
+}
+
+/// Carga `file`; si no está, la primera familia del sistema que exista.
+priv fn load_face(mut sh: ui.Window, face: u8, dir: str, file: str, families: [str], weight: u8) -> bool needs { ui.WindowHost } {
+    if !dir.is_empty() && sh.font(face, std.path.join_in(std.path.host_flavor(), dir, file), weight) { return true }
+    for name in families { if sh.font(face, name, weight) { return true } }
+    false
+}
+
+pub fn bind_faces(mut sh: ui.Window, dir: str) -> Faces needs { ui.WindowHost } {
+    let sans: [str; 5] = ["Segoe UI Variable Text", "Segoe UI", "SF Pro Text", "Helvetica Neue", "DejaVu Sans"]
+    let mono: [str; 6] = ["Cascadia Code", "Cascadia Mono", "Consolas", "SF Mono", "Menlo", "DejaVu Sans Mono"]
+    let _ = load_face(mut sh, UI_REGULAR, dir, "VeinSans-Regular.ttf", sans[0..5], 0)
+    let _ = load_face(mut sh, UI_MEDIUM, dir, "VeinSans-Medium.ttf", sans[0..5], 1)
+    let f = Faces {}
+    if !load_face(mut sh, MONO, dir, "MapleMono-Medium.ttf", mono[0..6], 0) { f.mono = ui.FACE_MONO }
+    f.bold = if load_face(mut sh, MONO_BOLD, dir, "MapleMono-Bold.ttf", mono[0..6], 3) { MONO_BOLD } else { f.mono }
+    // Sin el archivo no hay cursiva: una familia del sistema devolvería la redonda.
+    f.italic = if load_face(mut sh, MONO_ITALIC, dir, "MapleMono-MediumItalic.ttf", mono[0..0], 0) { MONO_ITALIC } else { f.mono }
+    f.bold_italic = if load_face(mut sh, MONO_BOLD_ITALIC, dir, "MapleMono-BoldItalic.ttf", mono[0..0], 3) { MONO_BOLD_ITALIC } else { f.bold }
+    f
+}
