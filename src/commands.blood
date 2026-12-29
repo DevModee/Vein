@@ -50,7 +50,7 @@ pub fn catalog(shells: [Shell]) -> Vec<Command> {
         cmd(.Usage, "Uso de agentes", "Ctrl+Shift+U", "chart.bar"),
         cmd(.Sidebar, "Mostrar u ocultar las venas", "Ctrl+Shift+B", "sidebar.left"),
         cmd(.RenameVein, "Renombrar vena", "Ctrl+Shift+R", "pencil"),
-        cmd(.OpenFolder, "Abrir la carpeta en el Explorador", "", "folder"),
+        cmd(.OpenFolder, "Abrir la carpeta", "", "folder"),
         cmd(.Clear, "Limpiar la terminal", "Ctrl+Shift+K", "trash"),
         cmd(.Copy, "Copiar", "Ctrl+Shift+C", "doc.on.doc"),
         cmd(.Paste, "Pegar", "Ctrl+V", "clipboard"),
