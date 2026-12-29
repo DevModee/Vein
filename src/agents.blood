@@ -1,0 +1,61 @@
+/// Agentes de línea de comandos que Vein reconoce: cuál corre en un panel y cuáles hay instalados.
+namespace vein
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Shell, Claude, Codex, Gemini, OpenCode }
+
+pub const AGENTS: [Kind; 4] = [.Claude, .Codex, .Gemini, .OpenCode]
+
+pub fn Kind.label(k: Kind) -> str {
+    match k { .Shell => "Shell", .Claude => "Claude Code", .Codex => "Codex", .Gemini => "Gemini", .OpenCode => "opencode" }
+}
+
+pub fn Kind.program(k: Kind) -> str {
+    match k { .Shell => "", .Claude => "claude", .Codex => "codex", .Gemini => "gemini", .OpenCode => "opencode" }
+}
+
+/// Agente que lanza una línea de comandos, mirando solo el programa.
+pub fn kind_of(command: str) -> Kind {
+    for word in command.trim().split(" ") {
+        let name = base_name(word).lower()
+        for k in AGENTS {
+            if name == k.program() || name.starts_with("${k.program()}.") { return k }
+        }
+        return .Shell
+    }
+    .Shell
+}
+
+/// Agentes instalados, en el orden de `AGENTS`.
+pub fn detect_agents() -> Vec<Kind> needs { std.sys.Env, std.sys.Fs } {
+    let path = std.sys.Env.var("PATH") ?? ""
+    let win = std.os.windows()
+    let out: Vec<Kind> = []
+    for k in AGENTS {
+        let found = false
+        for dir in path.split(if win { ";" } else { ":" }) {
+            if dir.is_empty() || found { continue }
+            for end in [".exe", ".cmd", ""] {
+                if win == end.is_empty() { continue }
+                if (try std.sys.Fs.exists("$dir/${k.program()}$end")).ok() ?? false { found = true; break }
+            }
+        }
+        if found { out.push(k) }
+    }
+    out
+}
+
+/// Nombre del proyecto de una carpeta: la raíz del repositorio, o la carpeta misma.
+pub fn project_of(cwd: str) -> str needs { std.sys.Fs } {
+    let at: str = cwd.clone()
+    for _ in 0..32 {
+        if at.is_empty() { break }
+        if (try std.sys.Fs.exists(std.path.join_in(std.path.host_flavor(), at, ".git"))).ok() ?? false { return base_name(at) }
+        let up = (try std.path.parent_in(std.path.host_flavor(), at)).ok() ?? ""
+        if up == at { break }
+        at = move up
+    }
+    base_name(cwd)
+}
+
+pub fn Kind.order(k: Kind) -> u64 { match k { .Shell => 0, .Claude => 1, .Codex => 2, .Gemini => 3, .OpenCode => 4 } }

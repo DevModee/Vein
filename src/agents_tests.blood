@@ -1,0 +1,10 @@
+namespace vein
+
+test "reconoce al agente por el programa" {
+    assert kind_of("claude --resume") == .Claude
+    assert kind_of("C:\\Users\\ana\\.local\\bin\\claude.exe") == .Claude
+    assert kind_of("codex.cmd exec") == .Codex
+    assert kind_of("echo claude") == .Shell
+    assert kind_of("claudette") == .Shell
+    assert kind_of("") == .Shell
+}
