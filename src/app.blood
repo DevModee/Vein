@@ -1,7 +1,6 @@
 /// Estado de la ventana: venas, paneles, superposiciones y la geometría del marco.
 namespace vein
 
-pub const SIDEBAR_W: f32 = 252.0
 pub const TOP_H: f32 = 38.0
 priv const TAB_MAX: f32 = 200.0
 priv const TAB_MIN: f32 = 92.0
@@ -9,9 +8,6 @@ pub const BUTTON_W: f32 = 28.0
 pub const BUTTON_H: f32 = 26.0
 /// Centra los botones de arriba con los de Windows.
 pub const BUTTON_Y: f32 = 5.0
-pub const FONT_MIN: f32 = 8.0
-pub const FONT_MAX: f32 = 32.0
-pub const FONT_DEFAULT: f32 = 14.0
 
 pub struct Pane {
     pub id: u64,
@@ -46,6 +42,9 @@ pub enum Overlay {
     /// Elegir una carpeta para una vena nueva.
     Folder,
     Usage,
+    Settings,
+    /// Volver todo a los valores de fábrica.
+    Reset,
     Rename(u64),
     /// Pegar varias líneas en una shell que las ejecutaría de una.
     Paste { text: str, lines: u64 },
@@ -64,6 +63,16 @@ pub enum Msg {
     Show(Filter),
     Launch(Kind),
     FindStep(i64),
+    Section(Section),
+    Step(Opt, i64),
+    Choose(Opt, u64),
+    Theme(u64),
+    Edit(Field),
+    ClearColors,
+    Capture(u64),
+    ResetKeys,
+    OpenData,
+    AskReset,
     Accept,
     Dismiss,
 }
@@ -74,7 +83,7 @@ pub enum Filter { All, Waiting, Working }
 
 pub const ALL_FILTERS: [Filter; 3] = [.All, .Waiting, .Working]
 
-pub fn Filter.label(f: Filter) -> str { match f { .All => "Todas", .Waiting => "Esperan", .Working => "Trabajan" } }
+pub fn Filter.label(f: Filter) -> str { match f { .All => "All", .Waiting => "Waiting", .Working => "Working" } }
 
 /// Marca en la esquina del símbolo de una vena.
 @derive(Copy, Eq, Show)
@@ -88,6 +97,16 @@ pub struct App {
     pub commands: Vec<Command>,
     pub home: str,
     pub mac: bool,
+    pub prefs: Prefs,
+    pub look: Look,
+    /// Familias de letra de ancho fijo que hay en el sistema.
+    pub fonts: Vec<str>,
+    pub ui_fonts: Vec<str>,
+    pub section: Section,
+    /// Campo de la configuración que se está escribiendo; el texto va en `query`.
+    pub field: Option<Field>,
+    /// Comando que espera un atajo nuevo.
+    pub capture: Option<u64>,
     pub win_w: f32,
     pub win_h: f32,
     pub focused: bool,
@@ -143,7 +162,7 @@ pub fn App.focus_ix(a: App) -> Option<u64> {
 
 /// Espacio de los paneles dentro de la ventana.
 pub fn App.body(a: App) -> ui.Rect {
-    let x: f32 = if a.sidebar_shown() { SIDEBAR_W } else { 0.0 }
+    let x: f32 = if a.sidebar_shown() { a.side_w() } else { 0.0 }
     ui.Rect.new(x, TOP_H, std.f32.max(1.0, a.win_w - x), std.f32.max(1.0, a.win_h - TOP_H))
 }
 
@@ -158,32 +177,36 @@ pub struct TopBar {
     pub count: u64,
     pub add_x: f32,
     pub usage_x: f32,
+    pub gear_x: f32,
     pub menu_x: f32,
 }
 
 pub fn App.top_bar(a: App, os: std.os.Os) -> TopBar {
     // Lo que ocupan los botones de la ventana a cada lado.
-    let (left, right): (f32, f32) = match os { .Windows => (8.0, 142.0), .MacOs => (80.0, 8.0), _ => (8.0, 8.0) }
-    let menu_x = std.f32.max(left + BUTTON_W * 2.0, a.win_w - right - BUTTON_W)
-    let usage_x = menu_x - BUTTON_W - 2.0
-    let x = if a.sidebar_shown() { SIDEBAR_W } else { left + BUTTON_W + 6.0 }
+    let (left, right): (f32, f32) = match os { .Windows => (8.0, 142.0 * 100.0 / a.prefs.zoom.to_f32()), .MacOs => (80.0, 8.0), _ => (8.0, 8.0) }
+    let menu_x = std.f32.max(left + BUTTON_W * 3.0, a.win_w - right - BUTTON_W)
+    let gear_x = menu_x - BUTTON_W - 2.0
+    let usage_x = gear_x - BUTTON_W - 2.0
+    let x = if a.sidebar_shown() { a.side_w() } else { left + BUTTON_W + 6.0 }
     let room = std.f32.max(TAB_MIN, usage_x - x - BUTTON_W - 14.0)
     let n = std.num.max<u64>(1, a.veins.len())
     let tab_w = std.f32.floor(std.f32.min(TAB_MAX, std.f32.max(TAB_MIN, room / n.to_f32())))
     let count = std.num.min(n, std.num.max<u64>(1, std.f32.floor(room / tab_w + 0.01).to_u64()))
     let first: u64 = if a.active >= count { a.active + 1 - count } else { 0 }
-    TopBar { toggle_x: left, x, tab_w, first, count, add_x: x + count.to_f32() * tab_w + 6.0, usage_x, menu_x }
+    TopBar { toggle_x: left, x, tab_w, first, count, add_x: x + count.to_f32() * tab_w + 6.0, usage_x, gear_x, menu_x }
 }
 
 /// Partes de la barra que reciben clics; el resto mueve la ventana.
 pub fn TopBar.buttons(t: TopBar) -> Vec<ui.Rect> {
     let out: Vec<ui.Rect> = [ui.Rect.new(t.x, 0.0, t.count.to_f32() * t.tab_w, TOP_H)]
-    for x in [t.toggle_x, t.add_x, t.usage_x, t.menu_x] { out.push(ui.Rect.new(x, BUTTON_Y, BUTTON_W, BUTTON_H)) }
+    for x in [t.toggle_x, t.add_x, t.usage_x, t.gear_x, t.menu_x] { out.push(ui.Rect.new(x, BUTTON_Y, BUTTON_W, BUTTON_H)) }
     out
 }
 
+pub fn App.side_w(a: App) -> f32 { a.prefs.sidebar_width.to_f32() }
+
 /// En una ventana angosta la barra se esconde sola para no comerse la terminal.
-pub fn App.sidebar_shown(a: App) -> bool { a.sidebar && a.win_w >= SIDEBAR_W + 380.0 }
+pub fn App.sidebar_shown(a: App) -> bool { a.sidebar && a.win_w >= a.side_w() + 380.0 }
 
 pub fn App.placed(a: App) -> Placed {
     if a.active >= a.veins.len() { return Placed { panes: [], dividers: [] } }
@@ -229,7 +252,7 @@ pub fn App.lead_pane(a: App, v: Vein) -> Option<u64> {
 
 pub fn App.vein_title(a: App, v: Vein) -> str {
     if !v.name.is_empty() { return v.name.clone() }
-    let .Some(i) = a.lead_pane(v) else { return "Vena" }
+    let .Some(i) = a.lead_pane(v) else { return a.t("Vein") }
     if !a.panes[i].title.is_empty() { return a.panes[i].title.clone() }
     let k = kind_of(a.panes[i].command)
     if !(k is .Shell) { return k.label() }
@@ -239,16 +262,16 @@ pub fn App.vein_title(a: App, v: Vein) -> str {
 
 /// Segunda línea de la vena: cómo está, qué corre o dónde, y su color.
 pub fn App.vein_state(a: App, v: Vein) -> (str, u32) {
-    let .Some(i) = a.lead_pane(v) else { return ("", C_FAINT) }
+    let .Some(i) = a.lead_pane(v) else { return ("", a.look.faint) }
     let p = a.panes[i]
     match p.act.pulse(a.now) {
-        .Ended => ("Terminó", C_FAINT),
-        .Waiting => ("Espera respuesta", C_RED_TEXT),
-        .Working => (if p.command.is_empty() || !(kind_of(p.command) is .Shell) { "Trabajando" } else { p.command.clone() }, C_FAINT),
+        .Ended => (a.t("Ended"), a.look.faint),
+        .Waiting => (a.t("Needs an answer"), a.look.accent_text),
+        .Working => (if p.command.is_empty() || !(kind_of(p.command) is .Shell) { a.t("Running") } else { p.command.clone() }, a.look.faint),
         .Idle => match a.vein_badge(v) {
-            .Good => ("Listo", C_GREEN),
-            .Bad => ("Falló", C_RED_TEXT),
-            _ => (short_path(p.cwd, a.home, 32), C_FAINT),
+            .Good => (a.t("Done"), a.look.good),
+            .Bad => (a.t("Failed"), a.look.accent_text),
+            _ => (short_path(p.cwd, a.home, 32), a.look.faint),
         },
     }
 }
@@ -318,10 +341,11 @@ pub fn App.refresh_hits(mut a: App) {
         return
     }
     for i in 0..a.commands.len() {
+        if a.commands[i].action is .Palette { continue }
         if matches(a.commands[i].title, a.query) { out.push(.Command(i)) }
     }
     for i in 0..a.veins.len() {
-        if matches("Ir a ${a.vein_title(a.veins[i])}", a.query) { out.push(.Vein(i)) }
+        if matches(a.t1("Go to {}", a.vein_title(a.veins[i])), a.query) { out.push(.Vein(i)) }
     }
     a.hits = move out
     if a.picked >= a.hits.len() { a.picked = 0 }
