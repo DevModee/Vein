@@ -23,6 +23,8 @@ if (-not $Source) {
 $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Vein.lnk'
 $appPath = 'Software\Microsoft\Windows\CurrentVersion\App Paths\vein.exe'
 $menus = @{ 'Software\Classes\Directory\shell\Vein' = '%1'; 'Software\Classes\Directory\Background\shell\Vein' = '%V' }
+# Microsoft's console host. Without it Vein uses the slower one in Windows.
+$hostFiles = 'conpty.dll', 'OpenConsole.exe'
 $fontsFrom = Join-Path $PSScriptRoot '..\assets\fonts'
 $fontsTo = Join-Path $env:LOCALAPPDATA 'Vein\fonts'
 $hkcu = [Microsoft.Win32.Registry]::CurrentUser
@@ -36,8 +38,11 @@ function Set-Key([string]$key, [hashtable]$values) {
 if ($Uninstall) {
     $k = $hkcu.OpenSubKey($appPath)
     $exe = if ($k) { $k.GetValue(''); $k.Close() } else { Join-Path $Folder 'vein.exe' }
-    if (Test-Path -LiteralPath $exe) { Remove-Item -LiteralPath $exe }
     $dir = Split-Path $exe
+    foreach ($f in @('vein.exe') + $hostFiles) {
+        $p = Join-Path $dir $f
+        if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p }
+    }
     if ((Test-Path -LiteralPath $dir) -and -not (Get-ChildItem -LiteralPath $dir -Force)) { Remove-Item -LiteralPath $dir }
     if (Test-Path -LiteralPath $shortcut) { Remove-Item -LiteralPath $shortcut }
     if (Test-Path -LiteralPath $fontsTo) { Remove-Item -LiteralPath $fontsTo -Recurse }
@@ -50,12 +55,28 @@ if (-not (Test-Path -LiteralPath $Source)) { throw "$Source is missing. Build it
 $exe = Join-Path $Folder 'vein.exe'
 [void](New-Item -ItemType Directory -Force $Folder)
 # A running program cannot be replaced, but it can be renamed.
-Get-ChildItem -LiteralPath $Folder -Filter 'vein.exe.*.old' | Remove-Item -ErrorAction SilentlyContinue
-if (Test-Path -LiteralPath $exe) {
-    try { Remove-Item -LiteralPath $exe }
-    catch { Rename-Item -LiteralPath $exe "vein.exe.$PID.old" }
+function Copy-Program([string]$from, [string]$name) {
+    $to = Join-Path $Folder $name
+    Get-ChildItem -LiteralPath $Folder -Filter "$name.*.old" | Remove-Item -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $to) {
+        try { Remove-Item -LiteralPath $to }
+        catch { Rename-Item -LiteralPath $to "$name.$PID.old" }
+    }
+    Copy-Item -LiteralPath $from $to
 }
-Copy-Item -LiteralPath $Source $exe
+Copy-Program $Source 'vein.exe'
+$hostFrom = Split-Path $Source
+if (-not (Test-Path -LiteralPath (Join-Path $hostFrom 'conpty.dll'))) {
+    $hostFrom = Join-Path $PSScriptRoot '..\build\conpty'
+    if (-not (Test-Path -LiteralPath (Join-Path $hostFrom 'conpty.dll'))) {
+        try { [void](& (Join-Path $PSScriptRoot 'conpty.ps1') -To $hostFrom) }
+        catch { Write-Warning "Could not download the console host, so Vein will use the slower one in Windows. $_" }
+    }
+}
+foreach ($f in $hostFiles) {
+    $p = Join-Path $hostFrom $f
+    if (Test-Path -LiteralPath $p) { Copy-Program $p $f }
+}
 [void](New-Item -ItemType Directory -Force $fontsTo)
 # Fonts are in use while Vein is open, and the same file does not need another copy.
 foreach ($f in Get-ChildItem -LiteralPath $fontsFrom -File) {

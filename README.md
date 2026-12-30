@@ -78,6 +78,8 @@ You need Blood 0.0.25. On Windows it also needs LLVM and the Visual Studio C++ t
     blood build vein.main -o build/vein.exe
     Install.cmd
 
+`Install.cmd` also downloads Microsoft's console host from NuGet with `scripts/conpty.ps1`. It prints text several times faster than the one in Windows, which Vein uses if the download fails.
+
 On macOS and Linux, `scripts/install.sh` compiles and installs. Linux also needs Clang 19, wgpu-native and the desktop libraries listed in the workflow.
 
 Before sending a change:
@@ -86,11 +88,13 @@ Before sending a change:
     blood lint
     blood test
 
-## Fonts and logos
+## Fonts, logos and console host
 
 The terminal uses [Maple Mono](https://github.com/subframe7536/maple-font). The interface uses Vein Sans, a version of [Google Sans Flex](https://github.com/googlefonts/googlesans-flex) with rounded ends made by `scripts/fonts.py`. Both are under OFL 1.1 and come in `assets/fonts` with their licenses.
 
 The Claude, OpenAI, Gemini and opencode logos come from [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT). Each brand belongs to its owner.
+
+On Windows, `conpty.dll` and `OpenConsole.exe` are Microsoft's, from [Windows Terminal](https://github.com/microsoft/terminal) (MIT, see `native/conpty-LICENSE.txt`).
 
 ## License
 
