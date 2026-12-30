@@ -48,11 +48,12 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force build | Out-Null
           blood build vein.main -o build/vein.exe; if ($LASTEXITCODE) { exit 1 }
+          ./scripts/conpty.ps1
       - name: Package
         run: |
           $out = "dist\vein-windows-x86_64"
           New-Item -ItemType Directory -Force "$out\scripts", "$out\assets" | Out-Null
-          Copy-Item build\vein.exe, Install.cmd, README.md, LICENSE $out
+          Copy-Item build\vein.exe, build\conpty\conpty.dll, build\conpty\OpenConsole.exe, Install.cmd, README.md, LICENSE, native\conpty-LICENSE.txt $out
           Copy-Item scripts\install.ps1 "$out\scripts"
           Copy-Item -Recurse assets\fonts "$out\assets"
           Compress-Archive $out "dist\vein-windows-x86_64.zip"
@@ -67,6 +68,7 @@ jobs:
           [System.Drawing.Graphics]::FromImage($b).CopyFromScreen(0, 0, 0, 0, $b.Size)
           $b.Save("$PWD\dist\windows.png")
           if ($p.HasExited) { throw "Vein closed by itself with code $($p.ExitCode)" }
+          if (-not (Get-Process OpenConsole -ErrorAction SilentlyContinue)) { throw "Vein is not using its console host" }
           $p.Kill()
       - uses: actions/upload-artifact@v4
         if: always()
