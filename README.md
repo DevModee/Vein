@@ -10,6 +10,10 @@ Download the file for your system from [Releases](https://github.com/DevModee/Ve
 
 **Windows, x86_64.** Unzip `vein-windows-x86_64.zip` and double-click `Install.cmd`. Vein appears in the Start menu, as `vein` in Win+R and as "Open in Vein" when you right-click a folder. No administrator rights needed. `Install.cmd -NoExplorer` skips the right-click entry and `Install.cmd -Uninstall` removes Vein but keeps your session and settings. The program is not signed, so SmartScreen may warn you the first time.
 
+On Windows 11, run `Install.cmd -DefaultTerminal` to make Vein the default for your user. Run `Install.cmd -RestoreTerminal` to undo it. Uninstalling also restores the previous choice if Vein is still selected.
+
+Windows hands each new interactive console to a separate Vein window through COM. The original program keeps its arguments, environment, directory and exit status. It runs with its own shell settings. Vein's prompt integration and history suggestions apply to shells Vein starts itself. These external windows leave your saved session alone. As an unpackaged app, Vein does not appear in the Windows Settings terminal picker. Elevated programs and apps with their own console host can bypass the user default.
+
 **macOS 15 or later, Apple Silicon.** Unzip `vein-macos-arm64.zip` and move `Vein.app` to Applications. It is not notarized by Apple, so macOS blocks it until you run:
 
     xattr -dr com.apple.quarantine /Applications/Vein.app
@@ -90,6 +94,8 @@ When installing from source, `Install.cmd` downloads PSReadLine from PowerShell 
 
 On macOS and Linux, `scripts/install.sh` compiles and installs. Linux also needs Clang 19, wgpu-native and the desktop libraries listed in the workflow.
 
+To test an installed default on Windows 11, run `python scripts/test-handoff.py`. It opens two temporary consoles, verifies that they have independent Vein windows and checks their exit codes. It leaves the default setting unchanged.
+
 Before sending a change:
 
     blood check
@@ -102,7 +108,7 @@ The terminal uses [Maple Mono](https://github.com/subframe7536/maple-font). The 
 
 The Claude, OpenAI, Gemini and opencode logos come from [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT). Each brand belongs to its owner.
 
-On Windows, `conpty.dll` and `OpenConsole.exe` are Microsoft's, from [Windows Terminal](https://github.com/microsoft/terminal) (MIT, see `native/conpty-LICENSE.txt`).
+On Windows, `conpty.dll`, `OpenConsole.exe` and `OpenConsoleProxy.dll` come from [Windows Terminal](https://github.com/microsoft/terminal) (MIT, see `native/conpty-LICENSE.txt`). The build extracts only the COM proxy from Microsoft's portable ZIP. Vein implements [ITerminalHandoff3](https://github.com/microsoft/terminal/blob/main/src/host/proxy/ITerminalHandoff.idl).
 
 ## License
 
