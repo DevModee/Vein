@@ -9,6 +9,7 @@ Installs Vein for the current user. No administrator rights needed.
 param(
     [string]$Source,
     [string]$Folder = (Join-Path $env:LOCALAPPDATA 'Programs\Vein'),
+    [switch]$Update,
     [switch]$NoExplorer,
     [switch]$Uninstall
 )
@@ -27,6 +28,7 @@ $menus = @{ 'Software\Classes\Directory\shell\Vein' = '%1'; 'Software\Classes\Di
 $hostFiles = 'conpty.dll', 'OpenConsole.exe'
 $fontsFrom = Join-Path $PSScriptRoot '..\assets\fonts'
 $fontsTo = Join-Path $env:LOCALAPPDATA 'Vein\fonts'
+$moduleTo = Join-Path $env:LOCALAPPDATA 'Vein\modules\PSReadLine'
 $hkcu = [Microsoft.Win32.Registry]::CurrentUser
 
 function Set-Key([string]$key, [hashtable]$values) {
@@ -39,40 +41,66 @@ if ($Uninstall) {
     $k = $hkcu.OpenSubKey($appPath)
     $exe = if ($k) { $k.GetValue(''); $k.Close() } else { Join-Path $Folder 'vein.exe' }
     $dir = Split-Path $exe
-    foreach ($f in @('vein.exe') + $hostFiles) {
+    foreach ($f in @('vein.exe', 'update.ps1') + $hostFiles) {
         $p = Join-Path $dir $f
         if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p }
     }
     if ((Test-Path -LiteralPath $dir) -and -not (Get-ChildItem -LiteralPath $dir -Force)) { Remove-Item -LiteralPath $dir }
     if (Test-Path -LiteralPath $shortcut) { Remove-Item -LiteralPath $shortcut }
     if (Test-Path -LiteralPath $fontsTo) { Remove-Item -LiteralPath $fontsTo -Recurse }
+    if (Test-Path -LiteralPath $moduleTo) { Remove-Item -LiteralPath $moduleTo -Recurse }
     foreach ($m in @($appPath) + $menus.Keys) { $hkcu.DeleteSubKeyTree($m, $false) }
     "Vein was removed. Your session and settings are still in $(Join-Path $env:LOCALAPPDATA 'Vein')."
     return
 }
 
 if (-not (Test-Path -LiteralPath $Source)) { throw "$Source is missing. Build it first: blood build vein.main -o build/vein.exe" }
-$exe = Join-Path $Folder 'vein.exe'
 [void](New-Item -ItemType Directory -Force $Folder)
+$Folder = (Resolve-Path -LiteralPath $Folder).Path
+$exe = Join-Path $Folder 'vein.exe'
 # A running program cannot be replaced, but it can be renamed.
 function Copy-Program([string]$from, [string]$name) {
     $to = Join-Path $Folder $name
     Get-ChildItem -LiteralPath $Folder -Filter "$name.*.old" | Remove-Item -ErrorAction SilentlyContinue
-    if (Test-Path -LiteralPath $to) {
-        try { Remove-Item -LiteralPath $to }
-        catch { Rename-Item -LiteralPath $to "$name.$PID.old" }
+    if ((Test-Path -LiteralPath $to) -and (Get-FileHash -LiteralPath $from).Hash -eq (Get-FileHash -LiteralPath $to).Hash) { return }
+    $stage = "$to.$PID.new"
+    $backup = "$to.$PID.old"
+    Copy-Item -LiteralPath $from $stage
+    try {
+        if (Test-Path -LiteralPath $to) { [IO.File]::Move($to, $backup) }
+        try { [IO.File]::Move($stage, $to) }
+        catch {
+            if (Test-Path -LiteralPath $backup) { [IO.File]::Move($backup, $to) }
+            throw
+        }
+        if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -ErrorAction SilentlyContinue }
     }
-    Copy-Item -LiteralPath $from $to
+    finally { if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -ErrorAction SilentlyContinue } }
 }
-Copy-Program $Source 'vein.exe'
+$moduleFrom = Join-Path $PSScriptRoot '..\assets\modules\PSReadLine'
+if (-not (Test-Path -LiteralPath $moduleFrom)) {
+    if ($Update) { throw 'Missing PowerShell module in release' }
+    $moduleFrom = Join-Path $PSScriptRoot '..\build\modules\PSReadLine'
+    & (Join-Path $PSScriptRoot 'psreadline.ps1') -To $moduleFrom
+}
+# New versions live alongside any module still loaded in an open pane.
+foreach ($version in Get-ChildItem -LiteralPath $moduleFrom -Directory) {
+    $target = Join-Path $moduleTo $version.Name
+    if (Test-Path -LiteralPath "$target\PSReadLine.psd1") { continue }
+    [void](New-Item -ItemType Directory -Force $moduleTo)
+    Copy-Item -LiteralPath $version.FullName -Recurse "$target.$PID.new"
+    Move-Item -LiteralPath "$target.$PID.new" $target
+}
 $hostFrom = Split-Path $Source
 if (-not (Test-Path -LiteralPath (Join-Path $hostFrom 'conpty.dll'))) {
+    if ($Update) { throw 'Missing console host in release' }
     $hostFrom = Join-Path $PSScriptRoot '..\build\conpty'
     if (-not (Test-Path -LiteralPath (Join-Path $hostFrom 'conpty.dll'))) {
         try { [void](& (Join-Path $PSScriptRoot 'conpty.ps1') -To $hostFrom) }
         catch { Write-Warning "Could not download the console host, so Vein will use the slower one in Windows. $_" }
     }
 }
+Copy-Program (Join-Path $PSScriptRoot 'update.ps1') 'update.ps1'
 foreach ($f in $hostFiles) {
     $p = Join-Path $hostFrom $f
     if (Test-Path -LiteralPath $p) { Copy-Program $p $f }
@@ -81,9 +109,14 @@ foreach ($f in $hostFiles) {
 # Fonts are in use while Vein is open, and the same file does not need another copy.
 foreach ($f in Get-ChildItem -LiteralPath $fontsFrom -File) {
     $d = Join-Path $fontsTo $f.Name
-    if (-not (Test-Path -LiteralPath $d) -or (Get-Item -LiteralPath $d).Length -ne $f.Length) { Copy-Item -LiteralPath $f.FullName $d }
+    if (-not (Test-Path -LiteralPath $d) -or (Get-Item -LiteralPath $d).Length -ne $f.Length) {
+        try { Copy-Item -LiteralPath $f.FullName $d }
+        catch { Write-Warning "$($f.Name) is in use, so it was not updated." }
+    }
 }
 
+Copy-Program $Source 'vein.exe'
+if ($Update) { return }
 $l = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
 $l.TargetPath = $exe
 $l.WorkingDirectory = $env:USERPROFILE

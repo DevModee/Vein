@@ -49,13 +49,15 @@ jobs:
           New-Item -ItemType Directory -Force build | Out-Null
           blood build vein.main -o build/vein.exe; if ($LASTEXITCODE) { exit 1 }
           ./scripts/conpty.ps1
+          ./scripts/psreadline.ps1
       - name: Package
         run: |
           $out = "dist\vein-windows-x86_64"
           New-Item -ItemType Directory -Force "$out\scripts", "$out\assets" | Out-Null
           Copy-Item build\vein.exe, build\conpty\conpty.dll, build\conpty\OpenConsole.exe, Install.cmd, README.md, LICENSE, native\conpty-LICENSE.txt $out
-          Copy-Item scripts\install.ps1 "$out\scripts"
+          Copy-Item scripts\install.ps1, scripts\update.ps1 "$out\scripts"
           Copy-Item -Recurse assets\fonts "$out\assets"
+          Copy-Item -Recurse build\modules "$out\assets"
           Compress-Archive $out "dist\vein-windows-x86_64.zip"
       - name: Open the window
         run: |
