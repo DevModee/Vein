@@ -20,6 +20,11 @@ test "un archivo a medias completa lo que falta y corrige lo imposible" {
     p.tidy()
     assert p.theme == "Nord" && p.font_size == 32 && p.cursor == "block"
     assert p.language == "en" && p.restore_session
+    assert p.auto_update && p.suggestions
+    p.flip(.AutoUpdate)
+    p.flip(.Suggestions)
+    let saved = std.json.decode<Prefs>(std.json.encode_pretty(p))?
+    assert saved.flag(.AutoUpdate) == .Some(false) && saved.flag(.Suggestions) == .Some(false)
 }
 
 test "colores y atajos a mano" {

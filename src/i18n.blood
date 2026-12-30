@@ -1,7 +1,7 @@
 /// Textos de la interfaz. El inglés es la clave; cada idioma más es una tabla.
 namespace vein
 
-pub const SPANISH: [(str, str); 193] = [
+pub const SPANISH: [(str, str); 198] = [
     ("1 model", "1 modelo"),
     ("30 days", "30 días"),
     ("7 days", "7 días"),
@@ -92,6 +92,9 @@ pub const SPANISH: [(str, str); 193] = [
     ("Line height", "Alto de línea"),
     ("Lines to remember", "Líneas para recordar"),
     ("Looking for logs", "Buscando registros"),
+    ("Looks for a new release on GitHub every four hours", "Busca una versión nueva en GitHub cada cuatro horas"),
+    ("PowerShell suggestions", "Sugerencias en PowerShell"),
+    ("Use local history in new panes. Accept with Tab or Right", "Usá el historial local en paneles nuevos. Aceptá con Tab o →"),
     ("Magenta", "Magenta"),
     ("Margin", "Margen"),
     ("Models", "Modelos"),
@@ -170,7 +173,9 @@ pub const SPANISH: [(str, str); 193] = [
     ("This shell runs each line as soon as it gets it.", "Esta shell ejecuta cada línea al recibirla."),
     ("Tokens per day", "Tokens por día"),
     ("Underline", "Subrayado"),
+    ("Update automatically", "Actualizar automáticamente"),
     ("Vein", "Vena"),
+    ("Vein was updated. Open it again to use the new version", "Vein se actualizó. Abrila de nuevo para usar la versión nueva"),
     ("Waiting", "Esperan"),
     ("When they work", "Cuándo trabajan"),
     ("White", "Blanco"),

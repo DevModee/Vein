@@ -39,6 +39,9 @@ pub struct Prefs {
     pub confirm_paste: bool = true,
     pub copy_on_select: bool = false,
     pub right_click_paste: bool = true,
+    /// Solo en Windows, con Vein instalado.
+    pub auto_update: bool = true,
+    pub suggestions: bool = true,
     pub shortcuts: Vec<Bind> = [],
 }
 
@@ -47,7 +50,7 @@ pub struct Prefs {
 pub enum Opt {
     Language, Roundness, Zoom, UiFont, SidebarWidth, AgentButtons, Motion,
     Font, FontSize, LineHeight, Ligatures, Padding, Cursor, CursorBlink, DimInactive, Scrollback, Shell, StartFolder,
-    RestoreSession, ConfirmClose, ConfirmPaste, CopyOnSelect, RightClickPaste,
+    RestoreSession, ConfirmClose, ConfirmPaste, CopyOnSelect, RightClickPaste, AutoUpdate, Suggestions,
 }
 
 /// Rango y paso de las opciones numéricas.
@@ -92,7 +95,8 @@ pub fn Prefs.flag(p: Prefs, o: Opt) -> Option<bool> {
     match o {
         .AgentButtons => .Some(p.agent_buttons), .Motion => .Some(p.motion), .Ligatures => .Some(p.ligatures), .CursorBlink => .Some(p.cursor_blink),
         .RestoreSession => .Some(p.restore_session), .ConfirmClose => .Some(p.confirm_close), .ConfirmPaste => .Some(p.confirm_paste),
-        .CopyOnSelect => .Some(p.copy_on_select), .RightClickPaste => .Some(p.right_click_paste), _ => .None,
+        .CopyOnSelect => .Some(p.copy_on_select), .RightClickPaste => .Some(p.right_click_paste),
+        .AutoUpdate => .Some(p.auto_update), .Suggestions => .Some(p.suggestions), _ => .None,
     }
 }
 
@@ -101,7 +105,8 @@ pub fn Prefs.flip(mut p: Prefs, o: Opt) {
         .AgentButtons => p.agent_buttons = !p.agent_buttons, .Motion => p.motion = !p.motion, .Ligatures => p.ligatures = !p.ligatures,
         .CursorBlink => p.cursor_blink = !p.cursor_blink, .RestoreSession => p.restore_session = !p.restore_session,
         .ConfirmClose => p.confirm_close = !p.confirm_close, .ConfirmPaste => p.confirm_paste = !p.confirm_paste,
-        .CopyOnSelect => p.copy_on_select = !p.copy_on_select, .RightClickPaste => p.right_click_paste = !p.right_click_paste, _ => {}
+        .CopyOnSelect => p.copy_on_select = !p.copy_on_select, .RightClickPaste => p.right_click_paste = !p.right_click_paste,
+        .AutoUpdate => p.auto_update = !p.auto_update, .Suggestions => p.suggestions = !p.suggestions, _ => {}
     }
 }
 

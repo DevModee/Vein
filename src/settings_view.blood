@@ -320,6 +320,10 @@ priv fn draw_behavior(a: App, mut v: ui.View<Msg>) {
     toggle(a, mut v, .ConfirmPaste, a.t("Ask before pasting several lines"), a.t("Only in shells that would run them one by one"))
     toggle(a, mut v, .CopyOnSelect, a.t("Copy when selecting"), "")
     toggle(a, mut v, .RightClickPaste, a.t("Right click copies or pastes"), "")
+    if std.os.windows() {
+        toggle(a, mut v, .Suggestions, a.t("PowerShell suggestions"), a.t("Use local history in new panes. Accept with Tab or Right"))
+        toggle(a, mut v, .AutoUpdate, a.t("Update automatically"), a.t("Looks for a new release on GitHub every four hours"))
+    }
 }
 
 priv fn draw_shortcuts(a: App, mut v: ui.View<Msg>) {
