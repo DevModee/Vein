@@ -97,6 +97,7 @@ pub struct App {
     pub commands: Vec<Command>,
     pub home: str,
     pub mac: bool,
+    pub updater: bool,
     pub prefs: Prefs,
     pub look: Look,
     /// Familias de letra de ancho fijo que hay en el sistema.

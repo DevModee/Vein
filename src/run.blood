@@ -22,6 +22,7 @@ pub struct Rig {
     pub rx: std.bytes.Bytes,
     pub keys: ui.terminal.InputTracker,
     pub hooks: str,
+    pub modules: str,
     /// Carpeta de datos de Vein.
     pub data: str,
     /// Carpeta de los archivos de letra, y la configuración que ya se aplicó.
@@ -104,9 +105,8 @@ pub fn spawn_pane(mut a: App, mut r: Rig, id: u64, shell: Shell, cwd: str, area:
     let dir: str = if usable_dir(cwd) { cwd.clone() } else { a.home.clone() }
     let l = launch_for(shell, program, if remote { cwd } else { dir }, r.hooks, r.wslenv)
     if shell is .PowerShell | .Pwsh {
-        let modules = "${std.sys.Env.var("LOCALAPPDATA") ?? a.home.clone()}\\Vein\\modules"
-        let bundled = shell is .PowerShell && usable_dir("$modules\\PSReadLine")
-        configure_powershell(mut l, a.prefs.suggestions, if bundled { modules } else { "" }, std.sys.Env.var("PSModulePath") ?? "")
+        let bundled = shell is .PowerShell && usable_dir("${r.modules}\\PSReadLine")
+        configure_powershell(mut l, a.prefs.suggestions, if bundled { r.modules.clone() } else { "" }, std.sys.Env.var("PSModulePath") ?? "")
     }
     l.env.push(("TERM_PROGRAM", "vein"))
     let act = Activity {}

@@ -171,6 +171,17 @@ priv fn open_app(home: str, data: str, folder: Option<str>, session: str, can_wr
     if !sh.is_open() { return 1 }
     let hwnd = own_window()
     let fonts = font_dir(app_dir(home))
+    // Los paquetes MSIX son de solo lectura y traen los módulos al lado de la app.
+    let modules = std.path.join(app_dir(home), "modules")
+    let updater = false
+    if std.os.target() is .Windows {
+        let exe = (try std.sys.Process.self_path()).ok() ?? ""
+        if (try std.path.parent_in(.Windows, exe)).ok() is .Some(own) {
+            let bundled = full_path(.Windows, own, "assets/modules")
+            if usable_dir("$bundled\\PSReadLine") { modules = move bundled }
+            updater = (try std.sys.Fs.exists(full_path(.Windows, own, "update.ps1"))).ok() ?? false
+        }
+    }
     let faces = bind_faces(mut sh, fonts, prefs)
     if prefs.zoom != 100 { let _ = sh.set_ui_scale(prefs.zoom * 10) }
     let mac = std.os.target() is .MacOs
@@ -178,7 +189,7 @@ priv fn open_app(home: str, data: str, folder: Option<str>, session: str, can_wr
     let metrics = measure(sh, faces, font, prefs)
     let applied = prefs.clone()
     let a = App {
-        veins: [], active: 0, panes: [], shells: move shells, commands: [], home: home.clone(), mac,
+        veins: [], active: 0, panes: [], shells: move shells, commands: [], home: home.clone(), mac, updater,
         prefs: move prefs, look, fonts: [], ui_fonts: [], section: .Appearance, field: .None, capture: .None,
         win_w: w, win_h: h, focused: true, sidebar: true, filter: .All, agents: [], logos: [], logo_px: 0, closed: [], dirs: [], dirs_for: "", overlay: .None, usage_last: false, glide: Glide {}, blink: BLINK_STEPS, query: "", picked: 0, hits: [],
         find: .None, usage: Usage {}, range: 1, today: 0, font, metrics, faces, now: std.sys.Clock.now(),
@@ -189,7 +200,7 @@ priv fn open_app(home: str, data: str, folder: Option<str>, session: str, can_wr
     scene.prefer(.Full)
     let hooks: str = if std.os.target() is .Windows { "" } else { (try write_hooks(data, a.home)).ok() ?? "" }
     let r = Rig {
-        incoming_buf: std.buf.filled<u8>(if incoming > 0 { 65536 } else { 0 }, 0u8),
+        modules, incoming_buf: std.buf.filled<u8>(if incoming > 0 { 65536 } else { 0 }, 0u8),
         sh: move sh, scene: move scene, links: [], rx: std.bytes.Bytes.with_capacity(65536), keys: ui.terminal.InputTracker.new(),
         hooks, data: data.clone(), fonts, applied: move applied, wslenv: (std.sys.Env.var("WSLENV") ?? "").clone(), next_id: 0, px: -1.0, py: -1.0, grab: .None, drag: .None,
         last_io: 0, ime: .None, title: "", hwnd, bar: [], quit: false,
@@ -255,7 +266,7 @@ priv fn loop_until_quit(mut a: App, mut r: Rig, session: str) needs { Sys, Win32
             if acts.len() > 0 { apply(mut a, mut r, id, move acts) }
         }
         list_dirs(mut a)
-        sync_update(mut a, mut next_update)
+        if a.updater { sync_update(mut a, mut next_update) }
         if a.overlay is .Usage { a.usage_last = true } else if a.overlay is .Settings { a.usage_last = false }
         if a.gliding() { a.dirty = true } else if a.glide.at > 0 { a.glide = Glide {}; a.dirty = true }
         if a.overlay is .Usage { reading = read_usage(mut a, index, reading) } else { reading = false }

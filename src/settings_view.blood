@@ -322,7 +322,7 @@ priv fn draw_behavior(a: App, mut v: ui.View<Msg>) {
     toggle(a, mut v, .RightClickPaste, a.t("Right click copies or pastes"), "")
     if std.os.windows() {
         toggle(a, mut v, .Suggestions, a.t("PowerShell suggestions"), a.t("Use local history in new panes. Accept with Tab or Right"))
-        toggle(a, mut v, .AutoUpdate, a.t("Update automatically"), a.t("Looks for a new release on GitHub every four hours"))
+        if a.updater { toggle(a, mut v, .AutoUpdate, a.t("Update automatically"), a.t("Looks for a new release on GitHub every four hours")) }
     }
 }
 
