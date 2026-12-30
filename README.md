@@ -12,7 +12,15 @@ Download the file for your system from [Releases](https://github.com/DevModee/Ve
 
 On Windows 11, run `Install.cmd -DefaultTerminal` to make Vein the default for your user. Run `Install.cmd -RestoreTerminal` to undo it. Uninstalling also restores the previous choice if Vein is still selected.
 
-Windows hands each new interactive console to a separate Vein window through COM. The original program keeps its arguments, environment, directory and exit status. It runs with its own shell settings. Vein's prompt integration and history suggestions apply to shells Vein starts itself. These external windows leave your saved session alone. As an unpackaged app, Vein does not appear in the Windows Settings terminal picker. Elevated programs and apps with their own console host can bypass the user default.
+Windows hands each new interactive console to a separate Vein window through COM. The original program keeps its arguments, environment, directory and exit status. It runs with its own shell settings. Vein's prompt integration and history suggestions apply to shells Vein starts itself. These external windows leave your saved session alone. The ZIP installation does not appear in the Windows Settings terminal picker. Elevated programs and apps with their own console host can bypass the user default.
+
+**Windows 11 MSIX for testing, x86_64.** The optional `vein-windows-x86_64-unsigned.msix` declares Vein in the terminal picker. Use the ZIP above for everyday use and automatic updates. If switching from the ZIP, run `Install.cmd -Uninstall` first to restore your previous default and remove the standalone COM registrations. Your saved settings stay on disk.
+
+This [unsigned test package](https://learn.microsoft.com/windows/msix/package/unsigned-package) needs administrator privileges. Check the download against `SHA256SUMS.txt` before installing. From an elevated PowerShell in the download folder, run
+
+    Add-AppxPackage -Path .\vein-windows-x86_64-unsigned.msix -AllowUnsigned
+
+Choose Vein in the Windows default terminal setting. Install newer MSIX builds manually. Before uninstalling, choose another terminal in Windows Settings.
 
 **macOS 15 or later, Apple Silicon.** Unzip `vein-macos-arm64.zip` and move `Vein.app` to Applications. It is not notarized by Apple, so macOS blocks it until you run:
 
@@ -74,7 +82,7 @@ You can turn this off in Settings under Behavior. The change applies to new pane
 
 The session stores folders, names and splits, never output or commands. The usage view counts tokens from the logs Claude Code and Codex already keep on your computer. Vein sends none of it anywhere.
 
-On Windows, installed copies check GitHub for the latest stable release ten seconds after opening and every four hours. Vein checks the download against both GitHub's SHA-256 digest and `SHA256SUMS.txt`, then checks the executable version. Open panes keep running. The new version starts the next time you open Vein. Turn off "Update automatically" in Settings under Behavior to disable these requests. The last check is recorded in `update.log` in the data folder. On macOS and Linux, updates are manual.
+On Windows, copies installed with Install.cmd check GitHub for the latest stable release ten seconds after opening and every four hours. Vein checks the download against both GitHub's SHA-256 digest and `SHA256SUMS.txt`, then checks the executable version. Open panes keep running. The new version starts the next time you open Vein. Turn off "Update automatically" in Settings under Behavior to disable these requests. The last check is recorded in `update.log` in the data folder. On macOS and Linux, updates are manual.
 
 | System | Data folder |
 |---|---|
@@ -90,7 +98,7 @@ You need Blood 0.0.25. On Windows it also needs LLVM and the Visual Studio C++ t
     blood build vein.main -o build/vein.exe
     Install.cmd
 
-When installing from source, `Install.cmd` downloads PSReadLine from PowerShell Gallery and Microsoft's console host from NuGet. Both versions and checksums are pinned in `scripts/psreadline.ps1` and `scripts/conpty.ps1`. The Windows release includes both components and their licenses.
+When installing from source, `Install.cmd` downloads PSReadLine from PowerShell Gallery, Microsoft's console host from NuGet and its COM proxy from the Windows Terminal release on GitHub. Versions and checksums are pinned in `scripts/psreadline.ps1` and `scripts/conpty.ps1`. The Windows packages include these components and their licenses. The Windows packaging step runs `scripts/msix.ps1` with MakeAppx from the Windows SDK.
 
 On macOS and Linux, `scripts/install.sh` compiles and installs. Linux also needs Clang 19, wgpu-native and the desktop libraries listed in the workflow.
 
