@@ -1,5 +1,14 @@
 namespace vein
 
+test "solo agrupa el salto de línea de los cambios de carpeta" {
+    assert changes_directory("  CD F:\\Dev")
+    assert changes_directory("Set-Location 'C:\\Program Files'")
+    assert changes_directory("popd")
+    assert !changes_directory("cdrom")
+    assert !changes_directory("echo cd")
+    assert !changes_directory("")
+}
+
 test "rutas cortas" {
     assert short_path("C:\\Users\\Ana\\repo", "C:\\Users\\Ana", 40) == "~\\repo"
     assert short_path("C:\\Users\\Anabel\\repo", "C:\\Users\\Ana", 40) == "C:\\Users\\Anabel\\repo"

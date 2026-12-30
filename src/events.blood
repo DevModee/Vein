@@ -108,6 +108,12 @@ priv fn to_pane(mut a: App, mut r: Rig, ev: ui.engine.HostEvent, ime: str) needs
             return
         }
         a.panes[i].act.on_input()
+        a.panes[i].prompt_until = 0
+        if enter && a.panes[i].id != r.incoming && a.panes[i].shell is .PowerShell | .Pwsh && !a.panes[i].act.running {
+            if changes_directory(typed_command(a.panes[i].state.term)) {
+                a.panes[i].prompt_until = a.now + 48_000_000
+            }
+        }
         // Una consola externa no tiene el prompt de Vein que marca el fin del comando.
         if enter && a.panes[i].id != r.incoming && a.panes[i].shell.enter_starts() && !a.panes[i].act.running {
             let typed = typed_command(a.panes[i].state.term)
