@@ -167,7 +167,7 @@ priv fn open_app(home: str, data: str, folder: Option<str>, session: str, can_wr
     let a = App {
         veins: [], active: 0, panes: [], shells: move shells, commands: [], home: home.clone(), mac,
         prefs: move prefs, look, fonts: [], ui_fonts: [], section: .Appearance, field: .None, capture: .None,
-        win_w: w, win_h: h, focused: true, sidebar: true, filter: .All, agents: detect_agents(), logos: [], logo_px: 0, closed: [], dirs: [], dirs_for: "", overlay: .None, usage_last: false, glide: Glide {}, blink: BLINK_STEPS, query: "", picked: 0, hits: [],
+        win_w: w, win_h: h, focused: true, sidebar: true, filter: .All, agents: [], logos: [], logo_px: 0, closed: [], dirs: [], dirs_for: "", overlay: .None, usage_last: false, glide: Glide {}, blink: BLINK_STEPS, query: "", picked: 0, hits: [],
         find: .None, usage: Usage {}, range: 1, today: 0, font, metrics, faces, now: std.sys.Clock.now(),
         toast: "", toast_until: 0, pending: [], dirty: true,
     }
@@ -247,7 +247,9 @@ priv fn loop_until_quit(mut a: App, mut r: Rig, session: str) needs { Sys, Win32
             if !a.toast.is_empty() && a.now >= a.toast_until { a.toast = ""; want = true }
         }
         if want && since >= FRAME_NS {
-            sync_logos(mut r.sh, mut a.logos, mut a.logo_px, pixel_scale(r.hwnd) * r.sh.ui_scale(), a.look.text)
+            // Los logos y los agentes esperan al segundo cuadro: así la ventana aparece antes.
+            if frames == 1 { a.agents = detect_agents() }
+            if frames > 0 { sync_logos(mut r.sh, mut a.logos, mut a.logo_px, pixel_scale(r.hwnd) * r.sh.ui_scale(), a.look.text) }
             for id in visible {
                 if a.pane_ix(id) is .Some(i) {
                     if a.panes[i].state.has_pending_snapshot() { a.panes[i].state.flush_snapshot() }
