@@ -4,7 +4,7 @@ namespace vein
 /// Servicios que usa la app.
 pub bundle Sys = {
     ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, pty.PtySys, std.os.Libc, std.sys.SystemProcess,
-    std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live,
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, Handoff,
 }
 
 /// Un proceso vivo conectado a un panel.
@@ -17,6 +17,8 @@ pub struct Rig {
     pub sh: ui.Window,
     pub scene: ui.Scene<Msg>,
     pub links: Vec<Link>,
+    pub incoming: u64 = 0,
+    pub incoming_buf: buf<u8>,
     pub rx: std.bytes.Bytes,
     pub keys: ui.terminal.InputTracker,
     pub hooks: str,
@@ -53,7 +55,14 @@ priv fn link_ix(r: Rig, pane: u64) -> Option<u64> {
     .None
 }
 
-pub fn send(mut r: Rig, pane: u64, bytes: [u8]) needs { pty.PtySys, std.os.Libc, std.sys.Clock } {
+pub fn send(mut r: Rig, pane: u64, bytes: [u8]) needs { Sys } {
+    if std.os.target() is .Windows {
+        if r.incoming != 0 && pane == r.incoming {
+            r.last_io = std.sys.Clock.now()
+            let _ = Handoff.send(bytes, bytes.len().to_u32())
+            return
+        }
+    }
     let .Some(i) = link_ix(r, pane) else { return }
     r.last_io = std.sys.Clock.now()
     // Si la cola de 4 MiB está llena se descarta lo que no entra; un error de escritura
@@ -121,7 +130,14 @@ pub fn spawn_pane(mut a: App, mut r: Rig, id: u64, shell: Shell, cwd: str, area:
     a.dirty = true
 }
 
-priv fn kill_link(mut r: Rig, pane: u64) needs { pty.PtySys, std.os.Libc } {
+priv fn kill_link(mut r: Rig, pane: u64) needs { Sys } {
+    if std.os.target() is .Windows {
+        if pane == r.incoming && pane != 0 {
+            r.incoming = 0
+            let _ = Handoff.close()
+            return
+        }
+    }
     let .Some(i) = link_ix(r, pane) else { return }
     if (try r.links.swap_remove(i)).ok() is .Some(link) {
         let Link { tty, .. } = move link
@@ -167,6 +183,11 @@ pub fn apply(mut a: App, mut r: Rig, pane: u64, move acts: Vec<ui.terminal.PaneA
         match move act {
             .SendBytes(b) => send(mut r, pane, b.view_of()),
             .ResizePty { size, pixels } => {
+                if std.os.target() is .Windows {
+                    if pane == r.incoming {
+                        let _ = Handoff.size(size.cols.to_u32(), size.rows.to_u32(), 0)
+                    }
+                }
                 if link_ix(r, pane) is .Some(i) {
                     let _ = try { r.links[i].tty.resize(size, pixels)?; true } catch { std.sys.IoError { .. } => false }
                 }
@@ -262,7 +283,7 @@ pub fn paste(mut a: App, mut r: Rig) needs { Sys } {
     paste_now(mut a, mut r, text)
 }
 
-pub fn paste_now(mut a: App, mut r: Rig, text: str) needs { pty.PtySys, std.os.Libc, std.sys.Clock } {
+pub fn paste_now(mut a: App, mut r: Rig, text: str) needs { Sys } {
     let .Some(i) = a.focus_ix() else { return }
     let bytes = a.panes[i].state.term.encode_paste(text)
     a.panes[i].act.on_input()
@@ -270,8 +291,45 @@ pub fn paste_now(mut a: App, mut r: Rig, text: str) needs { pty.PtySys, std.os.L
     send(mut r, id, bytes.view_of())
 }
 
+/// La primera vena recibe la consola viva de Windows. No toca la sesión guardada.
+pub fn adopt_console(mut a: App, mut r: Rig, kind: i32) needs { Sys } {
+    if std.os.target() is .Windows {
+        let id = r.fresh_id()
+        r.incoming = id
+        let size = a.metrics.grid_for(a.body().w, a.body().h)
+        let shell: Shell = if kind == 2 { .Cmd } else if kind == 3 { .PowerShell } else if kind == 4 { .Pwsh } else { a.shells[0].shell }
+        let state = ui.terminal.PaneState.with_scrollback(size.rows, size.cols, .Dark, a.prefs.scrollback, ui.terminal.HostPlatform.current())
+        state.bg_alpha = 0.0
+        state.color_emoji_icons = r.sh.has_cap(ui.CAP_ICONS)
+        a.panes.push(Pane { id, shell, state: move state, act: Activity {}, scan: MarkScan.new(), project: "", launch: "", cwd: "", title: "", command: "" })
+        style_pane(mut a, a.panes.len() - 1, true)
+        a.veins.push(Vein { id: r.fresh_id(), name: if kind == 1 { "Console" } else { shell.label() }, tree: Tree.single(id), focus: id })
+        let _ = Handoff.size(size.cols.to_u32(), size.rows.to_u32(), r.hwnd)
+        go_vein(mut a, mut r, 0)
+    }
+}
+
 /// Lee lo que haya en cada proceso y lo pasa a su panel.
 pub fn pump(mut a: App, mut r: Rig) needs { Sys } {
+    if std.os.target() is .Windows {
+        if r.incoming != 0 {
+            let id = r.incoming
+            r.rx.clear()
+            while r.rx.len() < READ_BUDGET {
+                let n = {
+                    let dst: [u8] = std.buf.slice_u8_mut(mut r.incoming_buf, 0, 65536)
+                    Handoff.read(mut dst, 65536u32)
+                }
+                if n <= 0 {
+                    if n < 0 && r.rx.len() == 0 { close_pane(mut a, mut r, id) }
+                    break
+                }
+                r.rx.push_bytes(std.buf.slice<u8>(r.incoming_buf, 0, n.to_u64()))
+            }
+            if r.rx.len() > 0 && a.pane_ix(id) is .Some(p) { feed_output(mut a, mut r, id, p) }
+            if r.quit { return }
+        }
+    }
     let i: u64 = 0
     while i < r.links.len() {
         let id = r.links[i].pane
@@ -286,36 +344,38 @@ pub fn pump(mut a: App, mut r: Rig) needs { Sys } {
             if got is .Eof { closed = true; break }
         }
         let .Some(p) = a.pane_ix(id) else { i += 1; continue }
-        if r.rx.len() > 0 {
-            r.last_io = a.now
-            let acts: Vec<ui.terminal.PaneAction> = []
-            a.panes[p].state.feed_deferred(r.rx.view_of(), a.now, mut acts)
-            let marks: Vec<Mark> = []
-            feed_marks(mut a.panes[p].scan, r.rx.view_of(), mut marks)
-            let was = a.panes[p].act.running
-            for m in marks { a.panes[p].act.on_mark(m, a.now) }
-            a.panes[p].act.last_out_ns = a.now
-            a.panes[p].act.full_screen = a.panes[p].state.term.is_alt_screen()
-            a.panes[p].act.own_ui = !a.panes[p].state.term.modes.cursor_visible
-            if a.panes[p].act.running && a.panes[p].command.is_empty() {
-                a.panes[p].command = typed_command(a.panes[p].state.term)
-            } else if !a.panes[p].act.running {
-                a.panes[p].command = ""
-                a.panes[p].title = ""
-            }
-            if was != a.panes[p].act.running { a.dirty = true }
-            if !a.panes[p].launch.is_empty() && marks.contains(.Prompt) {
-                let line: str = "${a.panes[p].launch}\r"
-                if a.panes[p].shell.enter_starts() { a.panes[p].command = a.panes[p].launch.clone(); a.panes[p].act.begin(a.now) }
-                a.panes[p].launch = ""
-                send(mut r, id, std.bytes.of_str(line).view_of())
-            }
-            if seen(a, id) && !a.panes[p].act.running { a.panes[p].act.unseen = false }
-            apply(mut a, mut r, id, move acts)
-        }
+        if r.rx.len() > 0 { feed_output(mut a, mut r, id, p) }
         if closed { on_exit(mut a, mut r, id) }
         if link_ix(r, id) == .Some(i) { i += 1 }
     }
+}
+
+priv fn feed_output(mut a: App, mut r: Rig, id: u64, p: u64) needs { Sys } {
+    r.last_io = a.now
+    let acts: Vec<ui.terminal.PaneAction> = []
+    a.panes[p].state.feed_deferred(r.rx.view_of(), a.now, mut acts)
+    let marks: Vec<Mark> = []
+    feed_marks(mut a.panes[p].scan, r.rx.view_of(), mut marks)
+    let was = a.panes[p].act.running
+    for m in marks { a.panes[p].act.on_mark(m, a.now) }
+    a.panes[p].act.last_out_ns = a.now
+    a.panes[p].act.full_screen = a.panes[p].state.term.is_alt_screen()
+    a.panes[p].act.own_ui = !a.panes[p].state.term.modes.cursor_visible
+    if a.panes[p].act.running && a.panes[p].command.is_empty() {
+        a.panes[p].command = typed_command(a.panes[p].state.term)
+    } else if !a.panes[p].act.running {
+        a.panes[p].command = ""
+        a.panes[p].title = ""
+    }
+    if was != a.panes[p].act.running { a.dirty = true }
+    if !a.panes[p].launch.is_empty() && marks.contains(.Prompt) {
+        let line: str = "${a.panes[p].launch}\r"
+        if a.panes[p].shell.enter_starts() { a.panes[p].command = a.panes[p].launch.clone(); a.panes[p].act.begin(a.now) }
+        a.panes[p].launch = ""
+        send(mut r, id, std.bytes.of_str(line).view_of())
+    }
+    if seen(a, id) && !a.panes[p].act.running { a.panes[p].act.unseen = false }
+    apply(mut a, mut r, id, move acts)
 }
 
 /// Verdadero si el usuario tiene ese panel a la vista.

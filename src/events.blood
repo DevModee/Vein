@@ -108,7 +108,8 @@ priv fn to_pane(mut a: App, mut r: Rig, ev: ui.engine.HostEvent, ime: str) needs
             return
         }
         a.panes[i].act.on_input()
-        if enter && a.panes[i].shell.enter_starts() && !a.panes[i].act.running {
+        // Una consola externa no tiene el prompt de Vein que marca el fin del comando.
+        if enter && a.panes[i].id != r.incoming && a.panes[i].shell.enter_starts() && !a.panes[i].act.running {
             let typed = typed_command(a.panes[i].state.term)
             if !typed.is_empty() {
                 a.panes[i].command = move typed
@@ -586,7 +587,7 @@ pub fn run(mut a: App, mut r: Rig, act: Action) needs { Sys } {
 }
 
 /// cmd no entiende Ctrl+L, así que ahí se escribe `cls`.
-priv fn clear_screen(mut a: App, mut r: Rig, i: u64, ctrl_l: [u8]) needs { pty.PtySys, std.os.Libc, std.sys.Clock } {
+priv fn clear_screen(mut a: App, mut r: Rig, i: u64, ctrl_l: [u8]) needs { Sys } {
     let id = a.panes[i].id
     if a.panes[i].shell is .Cmd {
         if typed_command(a.panes[i].state.term).is_empty() { send(mut r, id, std.bytes.of_str("cls\r").view_of()) }

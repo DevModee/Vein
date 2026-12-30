@@ -16,7 +16,7 @@ priv const WARMUP_FRAMES: u64 = 140
 pub fn main() -> u8 {
     provide {
         std.sys.SystemEnv, std.sys.FsSys, std.sys.SystemFs, std.sys.SystemStdio, std.sys.SystemProcess,
-        std.sys.Clock.Live, std.os.Libc, pty.PtySys, ui.WindowHost, ui.desktop.DesktopSys, Win32,
+        std.sys.Clock.Live, std.os.Libc, pty.PtySys, ui.WindowHost, ui.desktop.DesktopSys, Win32, Handoff,
     } {
         provide { ui.desktop.Host.Live } { start(std.os.args().view_of()) }
     }
@@ -133,6 +133,15 @@ priv fn start(args: [str]) -> u8 needs { Sys, Win32, std.sys.FsSys } {
     let home = home_dir()
     let data = data_dir(home)
     let can_write = (try std.sys.Fs.make_dir_all(data)).ok() is .Some(_)
+    if std.os.target() is .Windows {
+        if args.len() > 0 && args[0] == "--handoff" {
+            let kind = Handoff.accept()
+            if kind == 0 { return 1 }
+            let result = open_app(home, data, .None, "", can_write, kind)
+            let _ = Handoff.close()
+            return result
+        }
+    }
     let folder = folder_arg(args)
     if folder is .Some(_) { return open_app(home, data, folder, "", can_write) }
     // La primera ventana es dueña de la sesión. Las demás arrancan limpias y no la pisan.
@@ -149,7 +158,7 @@ priv fn start(args: [str]) -> u8 needs { Sys, Win32, std.sys.FsSys } {
 }
 
 /// Abre la ventana y la atiende hasta que se cierra. Con `session` vacío no restaura ni guarda.
-priv fn open_app(home: str, data: str, folder: Option<str>, session: str, can_write: bool) -> u8 needs { Sys, Win32, std.sys.FsSys } {
+priv fn open_app(home: str, data: str, folder: Option<str>, session: str, can_write: bool, incoming: i32 = 0) -> u8 needs { Sys, Win32, std.sys.FsSys } {
     // Las ventanas sin sesión igual toman el tamaño y la letra de la última.
     let saved = load(std.path.join(data, "sesion.json"))
     let (w, h): (f32, f32) = if saved is .Some(s) { (clamp(s.width, 480.0, 4000.0), clamp(s.height, 320.0, 3000.0)) } else { (1180.0, 740.0) }
@@ -180,11 +189,14 @@ priv fn open_app(home: str, data: str, folder: Option<str>, session: str, can_wr
     scene.prefer(.Full)
     let hooks: str = if std.os.target() is .Windows { "" } else { (try write_hooks(data, a.home)).ok() ?? "" }
     let r = Rig {
+        incoming_buf: std.buf.filled<u8>(if incoming > 0 { 65536 } else { 0 }, 0u8),
         sh: move sh, scene: move scene, links: [], rx: std.bytes.Bytes.with_capacity(65536), keys: ui.terminal.InputTracker.new(),
         hooks, data: data.clone(), fonts, applied: move applied, wslenv: (std.sys.Env.var("WSLENV") ?? "").clone(), next_id: 0, px: -1.0, py: -1.0, grab: .None, drag: .None,
         last_io: 0, ime: .None, title: "", hwnd, bar: [], quit: false,
     }
-    if folder is .Some(dir) {
+    if incoming > 0 {
+        adopt_console(mut a, mut r, incoming)
+    } else if folder is .Some(dir) {
         new_vein(mut a, mut r, a.start_shell() ?? a.shells[0].shell, dir)
     } else if saved is .Some(s) && !session.is_empty() && a.prefs.restore_session { restore(mut a, mut r, s) }
     if a.veins.is_empty() { new_vein(mut a, mut r, a.start_shell() ?? a.shells[0].shell, a.start_folder()) }
