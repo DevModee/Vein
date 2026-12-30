@@ -54,8 +54,8 @@ jobs:
         run: |
           $out = "dist\vein-windows-x86_64"
           New-Item -ItemType Directory -Force "$out\scripts", "$out\assets" | Out-Null
-          Copy-Item build\vein.exe, build\conpty\conpty.dll, build\conpty\OpenConsole.exe, Install.cmd, README.md, LICENSE, native\conpty-LICENSE.txt $out
-          Copy-Item scripts\install.ps1, scripts\update.ps1 "$out\scripts"
+          Copy-Item build\vein.exe, build\conpty\conpty.dll, build\conpty\OpenConsole.exe, build\conpty\OpenConsoleProxy.dll, Install.cmd, README.md, LICENSE, native\conpty-LICENSE.txt $out
+          Copy-Item scripts\install.ps1, scripts\update.ps1, scripts\default-terminal.ps1 "$out\scripts"
           Copy-Item -Recurse assets\fonts "$out\assets"
           Copy-Item -Recurse build\modules "$out\assets"
           Compress-Archive $out "dist\vein-windows-x86_64.zip"

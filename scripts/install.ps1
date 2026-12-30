@@ -4,12 +4,16 @@ Installs Vein for the current user. No administrator rights needed.
   Install.cmd                       Start menu, "vein" in Win+R and "Open in Vein" on folders
   Install.cmd -NoExplorer           same, without the right-click entry
   Install.cmd -Folder D:\Apps\Vein
+  Install.cmd -DefaultTerminal     also receive external consoles on Windows 11
+  Install.cmd -RestoreTerminal     restore your previous default and keep Vein
   Install.cmd -Uninstall            removes everything but your session and settings
 #>
 param(
     [string]$Source,
     [string]$Folder = (Join-Path $env:LOCALAPPDATA 'Programs\Vein'),
     [switch]$Update,
+    [switch]$DefaultTerminal,
+    [switch]$RestoreTerminal,
     [switch]$NoExplorer,
     [switch]$Uninstall
 )
@@ -25,7 +29,12 @@ $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Vein.lnk'
 $appPath = 'Software\Microsoft\Windows\CurrentVersion\App Paths\vein.exe'
 $menus = @{ 'Software\Classes\Directory\shell\Vein' = '%1'; 'Software\Classes\Directory\Background\shell\Vein' = '%V' }
 # Microsoft's console host. Without it Vein uses the slower one in Windows.
-$hostFiles = 'conpty.dll', 'OpenConsole.exe'
+$hostFiles = 'conpty.dll', 'OpenConsole.exe', 'OpenConsoleProxy.dll'
+$registration = Join-Path $PSScriptRoot 'default-terminal.ps1'
+if ($RestoreTerminal -or $Uninstall) {
+    & $registration -Restore
+    if (!$Uninstall) { return }
+}
 $fontsFrom = Join-Path $PSScriptRoot '..\assets\fonts'
 $fontsTo = Join-Path $env:LOCALAPPDATA 'Vein\fonts'
 $moduleTo = Join-Path $env:LOCALAPPDATA 'Vein\modules\PSReadLine'
@@ -95,7 +104,7 @@ $hostFrom = Split-Path $Source
 if (-not (Test-Path -LiteralPath (Join-Path $hostFrom 'conpty.dll'))) {
     if ($Update) { throw 'Missing console host in release' }
     $hostFrom = Join-Path $PSScriptRoot '..\build\conpty'
-    if (-not (Test-Path -LiteralPath (Join-Path $hostFrom 'conpty.dll'))) {
+    if (-not (Test-Path -LiteralPath (Join-Path $hostFrom 'OpenConsoleProxy.dll'))) {
         try { [void](& (Join-Path $PSScriptRoot 'conpty.ps1') -To $hostFrom) }
         catch { Write-Warning "Could not download the console host, so Vein will use the slower one in Windows. $_" }
     }
@@ -131,3 +140,4 @@ foreach ($m in $menus.Keys) {
     }
 }
 "Vein is installed in $exe"
+if ($DefaultTerminal) { & $registration -Folder $Folder }

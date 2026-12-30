@@ -21,4 +21,20 @@ try {
     }
 }
 finally { $z.Dispose() }
+
+# The ConPTY package does not include the COM marshaler for incoming consoles.
+$release = '1.25.3551.0'
+$archive = Join-Path $To "terminal-$release.zip"
+$expected = '46ec9ce3b2a5ab413bd16136302b8213fd56a2ea7d5f94a9f6a3866ff31ede52'
+if (!(Test-Path -LiteralPath $archive) -or (Get-FileHash -LiteralPath $archive).Hash -ne $expected) {
+    $ProgressPreference = 'SilentlyContinue'
+    Invoke-WebRequest "https://github.com/microsoft/terminal/releases/download/v$release/Microsoft.WindowsTerminal_$($release)_x64.zip" -OutFile $archive -UseBasicParsing
+    if ((Get-FileHash -LiteralPath $archive).Hash -ne $expected) { throw 'Unexpected terminal archive' }
+}
+$z = [IO.Compression.ZipFile]::OpenRead($archive)
+try {
+    $e = $z.GetEntry("terminal-$release/OpenConsoleProxy.dll")
+    [IO.Compression.ZipFileExtensions]::ExtractToFile($e, (Join-Path $To $e.Name), $true)
+}
+finally { $z.Dispose() }
 "The console host is in $To"
