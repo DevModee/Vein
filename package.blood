@@ -24,7 +24,7 @@ Package {
     // Subsistema GUI: la app abre sin ventana de consola.
     ffi: Ffi {
         symbols: ["FindWindowExW", "GetWindowThreadProcessId", "GetCurrentProcessId", "DwmSetWindowAttribute", "SetConsoleCtrlHandler", "GetDpiForWindow", "blood_win_set_titlebar"]
-        windows: Link { c_sources: ["native/conpty_win.c"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
+        windows: Link { c_sources: ["native/conpty_win.c", "native/warm_win.c"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
     }
     windows: Windows {
         icon: "brand/vein.ico"

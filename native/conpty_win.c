@@ -69,3 +69,6 @@ HRESULT WINAPI ResizePseudoConsole(HPCON pc, COORD size) {
 void WINAPI ClosePseudoConsole(HPCON pc) {
     if (ready()) g_close(pc);
 }
+
+// Carga la biblioteca antes de que haga falta.
+void vein_conpty_warm(void) { (void)ready(); }

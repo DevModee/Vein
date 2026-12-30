@@ -153,6 +153,8 @@ priv fn open_app(home: str, data: str, folder: Option<str>, session: str, can_wr
     let (prefs, prefs_ok) = load_prefs(prefs_path(data))
     let look = look_for(preset_for(prefs.theme, prefs.colors.view_of()), prefs.roundness)
 
+    // Va antes de la ventana: mientras tanto otro hilo prepara la placa de video.
+    let shells = detect_shells()
     let sh = ui.Window.open(w, h, "Vein", if luma(look.bg) > 0.5 { ui.tokens.Theme.Light } else { ui.tokens.Theme.Dark }, .Standard { start_hidden: true, unified_toolbar: true, min_w_pt: 420.0, min_h_pt: 260.0 })
     if !sh.is_open() { return 1 }
     let hwnd = own_window()
@@ -160,7 +162,6 @@ priv fn open_app(home: str, data: str, folder: Option<str>, session: str, can_wr
     let faces = bind_faces(mut sh, fonts, prefs)
     if prefs.zoom != 100 { let _ = sh.set_ui_scale(prefs.zoom * 10) }
     let mac = std.os.target() is .MacOs
-    let shells = detect_shells()
     let font = prefs.font_size.to_f32()
     let metrics = measure(sh, faces, font, prefs)
     let applied = prefs.clone()
