@@ -260,6 +260,7 @@ priv fn loop_until_quit(mut a: App, mut r: Rig, session: str) needs { Sys, Win32
         pump(mut a, mut r)
         if r.quit { break }
         for i in 0..a.panes.len() {
+            if a.panes[i].awaiting_prompt(a.now) { continue }
             let acts: Vec<ui.terminal.PaneAction> = []
             let id = a.panes[i].id
             a.panes[i].state.tick(a.now, mut acts)
@@ -297,7 +298,7 @@ priv fn loop_until_quit(mut a: App, mut r: Rig, session: str) needs { Sys, Win32
                 if a.pane_ix(id) is .Some(i) {
                     // ConPTY puede entregar el salto de línea y el prompt en lecturas distintas.
                     // Solo retenemos el cuadro intermedio de este panel, sin frenar el PTY.
-                    if a.now < a.panes[i].prompt_until && a.panes[i].state.term.cursor().col == 0 { continue }
+                    if a.panes[i].awaiting_prompt(a.now) { continue }
                     if a.panes[i].state.has_pending_snapshot() { a.panes[i].state.flush_snapshot() }
                     if a.panes[i].state.has_pending_media_sync() { a.panes[i].state.sync_gpu_media(mut r.sh) }
                     a.panes[i].state.dirty = false

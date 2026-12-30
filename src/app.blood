@@ -28,6 +28,11 @@ pub struct Pane {
     pub prompt_until: u64 = 0,
 }
 
+/// Tanto tick como flush_snapshot pueden publicar el salto antes del prompt.
+pub fn Pane.awaiting_prompt(p: Pane, now: u64) -> bool {
+    now < p.prompt_until && p.state.term.cursor().col == 0 && !p.state.term.is_alt_screen()
+}
+
 pub fn changes_directory(line: str) -> bool {
     for word in line.trim().split(" ") {
         let cmd = word.lower()
