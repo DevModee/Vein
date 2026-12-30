@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+    xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+    xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
+    xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+    xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
+    xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+    IgnorableNamespaces="uap uap3 desktop com rescap">
+  <Identity Name="DevModee.Vein" ProcessorArchitecture="x64" Version="@VERSION@"
+      Publisher="CN=DevModee, OID.2.25.311729368913984317654407730594956997722=1"/>
+  <Properties>
+    <DisplayName>Vein</DisplayName>
+    <PublisherDisplayName>DevModee</PublisherDisplayName>
+    <Logo>assets\StoreLogo.png</Logo>
+  </Properties>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.22000.0" MaxVersionTested="10.0.26100.0"/>
+  </Dependencies>
+  <Resources><Resource Language="en-us"/><Resource Language="es"/></Resources>
+  <Applications>
+    <Application Id="Vein" Executable="vein.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="Vein" Description="Vein terminal" BackgroundColor="transparent"
+          Square150x150Logo="assets\Square150.png" Square44x44Logo="assets\Square44.png"/>
+      <Extensions>
+        <uap3:Extension Category="windows.appExecutionAlias" Executable="vein.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap3:AppExecutionAlias><desktop:ExecutionAlias Alias="vein.exe"/></uap3:AppExecutionAlias>
+        </uap3:Extension>
+        <uap3:Extension Category="windows.appExtension">
+          <uap3:AppExtension Name="com.microsoft.windows.console.host" Id="OpenConsole"
+              DisplayName="OpenConsole" Description="Microsoft console host" PublicFolder="Public">
+            <uap3:Properties><Clsid>{2EACA947-7F5F-4CFA-BA87-8F7FBEEFBE69}</Clsid></uap3:Properties>
+          </uap3:AppExtension>
+        </uap3:Extension>
+        <uap3:Extension Category="windows.appExtension">
+          <uap3:AppExtension Name="com.microsoft.windows.terminal.host" Id="Terminal"
+              DisplayName="Vein" Description="Vein terminal host" PublicFolder="Public">
+            <uap3:Properties><Clsid>{3480FB5C-E92A-40B9-9B3B-402037E38C3C}</Clsid></uap3:Properties>
+          </uap3:AppExtension>
+        </uap3:Extension>
+        <com:Extension Category="windows.comInterface">
+          <com:ComInterface>
+            <com:ProxyStub Id="3171DE52-6EFA-4AEF-8A9F-D02BD67E7A4F" DisplayName="OpenConsoleHandoffProxy" Path="OpenConsoleProxy.dll"/>
+            <com:Interface Id="E686C757-9A35-4A1C-B3CE-0BCC8B5C69F4" ProxyStubClsid="3171DE52-6EFA-4AEF-8A9F-D02BD67E7A4F"/>
+            <com:Interface Id="6F23DA90-15C5-4203-9DB0-64E73F1B1B00" ProxyStubClsid="3171DE52-6EFA-4AEF-8A9F-D02BD67E7A4F"/>
+            <com:Interface Id="746E6BC0-AB05-4E38-AB14-71E86763141F" ProxyStubClsid="3171DE52-6EFA-4AEF-8A9F-D02BD67E7A4F"/>
+          </com:ComInterface>
+        </com:Extension>
+        <com:Extension Category="windows.comServer">
+          <com:ComServer>
+            <com:ExeServer DisplayName="OpenConsole" Executable="OpenConsole.exe">
+              <com:Class Id="2EACA947-7F5F-4CFA-BA87-8F7FBEEFBE69"/>
+            </com:ExeServer>
+            <com:ExeServer DisplayName="Vein" Executable="vein.exe" Arguments="--handoff">
+              <com:Class Id="3480FB5C-E92A-40B9-9B3B-402037E38C3C"/>
+            </com:ExeServer>
+          </com:ComServer>
+        </com:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+  <Capabilities><rescap:Capability Name="runFullTrust"/></Capabilities>
+</Package>
