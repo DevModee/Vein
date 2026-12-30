@@ -23,8 +23,8 @@ Package {
     ]
     // Subsistema GUI: la app abre sin ventana de consola.
     ffi: Ffi {
-        symbols: ["FindWindowExW", "GetWindowThreadProcessId", "GetCurrentProcessId", "DwmSetWindowAttribute", "SetConsoleCtrlHandler", "GetDpiForWindow", "blood_win_set_titlebar", "vein_update_start", "vein_update_state"]
-        windows: Link { c_sources: ["native/conpty_win.c", "native/warm_win.c", "native/update_win.c"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
+        symbols: ["FindWindowExW", "GetWindowThreadProcessId", "GetCurrentProcessId", "DwmSetWindowAttribute", "SetConsoleCtrlHandler", "GetDpiForWindow", "blood_win_set_titlebar", "vein_update_start", "vein_update_state", "vein_handoff_wait", "vein_handoff_size", "vein_handoff_read", "vein_handoff_send", "vein_handoff_close"]
+        windows: Link { c_sources: ["native/conpty_win.c", "native/warm_win.c", "native/update_win.c", "native/handoff_win.c"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
     }
     windows: Windows {
         icon: "brand/vein.ico"

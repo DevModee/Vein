@@ -1,6 +1,19 @@
 /// Lo que Vein le pide a Windows por su cuenta: barra de título propia y que Ctrl+C funcione.
 namespace vein
 
+pub extern service Handoff {
+    @target(os: "windows")
+    priv fn accept() -> i32 = "vein_handoff_wait";
+    @target(os: "windows")
+    priv fn size(cols: u32, rows: u32, hwnd: u64) -> i32 = "vein_handoff_size";
+    @target(os: "windows")
+    priv fn read(@ptr mut dst: [u8], capacity: u32) -> i32 = "vein_handoff_read";
+    @target(os: "windows")
+    priv fn send(@ptr bytes: [u8], count: u32) -> i32 = "vein_handoff_send";
+    @target(os: "windows")
+    priv fn close() -> i32 = "vein_handoff_close";
+}
+
 pub extern service Win32 {
     @target(os: "windows")
     priv fn find_window(parent: u64, after: u64, @ptr class: [u16], title: u64) -> u64 = "FindWindowExW";
