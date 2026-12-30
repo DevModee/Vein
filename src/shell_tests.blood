@@ -21,6 +21,19 @@ test "la integración no deja interpolaciones a medias" {
     assert w.env[1].1.starts_with("FOO/p:TERM")
 }
 
+test "PowerShell acepta sugerencias locales y conserva Tab sin predicción" {
+    let l = launch_for(.PowerShell, "powershell.exe", "", "", "")
+    configure_powershell(mut l, true, "C:\\Vein\\modules", "C:\\PS")
+    assert l.env[0].1 == "C:\\Vein\\modules;C:\\PS"
+    assert l.args[3].contains("-PredictionSource History")
+    assert l.args[3].contains("AcceptSuggestion()") && l.args[3].contains("TabCompleteNext()")
+    assert l.args[3].contains("]133;C") && !l.args[3].contains("\"")
+    let off = launch_for(.Pwsh, "pwsh.exe", "", "", "")
+    configure_powershell(mut off, false, "", "")
+    assert off.env.is_empty() && !off.args[3].contains("Set-PSReadLineKeyHandler")
+    assert off.args[3].contains("-PredictionSource None")
+}
+
 test "cada shell vuelve de su etiqueta" {
     for s in ALL_SHELLS {
         assert shell_from_tag(s.tag()) == .Some(s)

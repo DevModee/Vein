@@ -42,6 +42,24 @@ priv const CMD_PROMPT: str = "$$E]133;D$$E\\$$E]9;9;$$P$$E\\$$E]133;A$$E\\$$P$$G
 
 priv const BASH_PROMPT: str = "printf '\\033]133;D;%s\\007\\033]7;file://%s%s\\007\\033]133;A\\007' \"$$?\" \"$$HOSTNAME\" \"$$PWD\""
 
+/// PSReadLine conoce el búfer real, incluso al editar en medio de una línea. Sin predicción
+/// Tab conserva el completado de nombres y rutas, y la flecha sigue moviendo el cursor.
+priv const PREDICT: str = "if((Get-Module PSReadLine).Version -ge [version]'2.2.6'){Set-PSReadLineOption -PredictionSource History -PredictionViewStyle InlineView -Colors @{InlinePrediction='DarkGray'};Set-PSReadLineKeyHandler -Key RightArrow -Function ForwardChar;Set-PSReadLineKeyHandler -Key Tab -ScriptBlock {$$line=$$null;$$pos=0;[Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$$line,[ref]$$pos);if($$pos -eq $$line.Length){[Microsoft.PowerShell.PSConsoleReadLine]::AcceptSuggestion();$$after=$$null;[Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$$after,[ref]$$pos);if($$after -ne $$line){return}};[Microsoft.PowerShell.PSConsoleReadLine]::TabCompleteNext()}}"
+
+pub fn configure_powershell(mut l: Launch, enabled: bool, modules: str, inherited: str) {
+    if !enabled {
+        l.args[3] = "if((Get-Module PSReadLine).Version -ge [version]'2.2.6'){Set-PSReadLineOption -PredictionSource None};$POWERSHELL_HOOK"
+        return
+    }
+    // El módulo privado solo participa al cargar esta shell. Sus hijos heredan la ruta original.
+    let restore: str = ""
+    if !modules.is_empty() && !modules.contains(";") {
+        l.env.push(("PSModulePath", "$modules;$inherited"))
+        restore = "$$env:PSModulePath=($$env:PSModulePath.Split(';') | Where-Object { $$_ -ne ($$env:LOCALAPPDATA+'\\Vein\\modules') }) -join ';';"
+    }
+    l.args[3] = "$restore$PREDICT;$POWERSHELL_HOOK"
+}
+
 /// Cómo lanzar `shell`. `program` es la ruta encontrada, `hooks` la carpeta con los scripts de
 /// integración para Unix y `wslenv` el valor heredado de WSLENV, que se conserva.
 pub fn launch_for(shell: Shell, program: str, cwd: str, hooks: str, wslenv: str) -> Launch {

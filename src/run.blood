@@ -94,6 +94,11 @@ pub fn spawn_pane(mut a: App, mut r: Rig, id: u64, shell: Shell, cwd: str, area:
     let remote = shell is .Wsl && cwd.starts_with("/")
     let dir: str = if usable_dir(cwd) { cwd.clone() } else { a.home.clone() }
     let l = launch_for(shell, program, if remote { cwd } else { dir }, r.hooks, r.wslenv)
+    if shell is .PowerShell | .Pwsh {
+        let modules = "${std.sys.Env.var("LOCALAPPDATA") ?? a.home.clone()}\\Vein\\modules"
+        let bundled = shell is .PowerShell && usable_dir("$modules\\PSReadLine")
+        configure_powershell(mut l, a.prefs.suggestions, if bundled { modules } else { "" }, std.sys.Env.var("PSModulePath") ?? "")
+    }
     l.env.push(("TERM_PROGRAM", "vein"))
     let act = Activity {}
     let started: Result<ui.terminal.LocalSession, std.sys.IoError> = try {
