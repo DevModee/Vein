@@ -44,7 +44,24 @@ priv const BASH_PROMPT: str = "printf '\\033]133;D;%s\\007\\033]7;file://%s%s\\0
 
 /// PSReadLine conoce el búfer real, incluso al editar en medio de una línea. Sin predicción
 /// Tab conserva el completado de nombres y rutas, y la flecha sigue moviendo el cursor.
-priv const PREDICT: str = "if((Get-Module PSReadLine).Version -ge [version]'2.2.6'){Set-PSReadLineOption -PredictionSource History -PredictionViewStyle InlineView -Colors @{InlinePrediction='DarkGray'};Set-PSReadLineKeyHandler -Key RightArrow -Function ForwardChar;Set-PSReadLineKeyHandler -Key Tab -ScriptBlock {$$line=$$null;$$pos=0;[Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$$line,[ref]$$pos);if($$pos -eq $$line.Length){[Microsoft.PowerShell.PSConsoleReadLine]::AcceptSuggestion();$$after=$$null;[Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$$after,[ref]$$pos);if($$after -ne $$line){return}};[Microsoft.PowerShell.PSConsoleReadLine]::TabCompleteNext()}}"
+priv fn prediction_hook() -> str {
+    let script: str = "if((Get-Module PSReadLine).Version -ge [version]'2.2.6'){"
+    script.push("Set-PSReadLineOption -PredictionSource History -PredictionViewStyle InlineView -Colors @{InlinePrediction='DarkGray'};")
+    script.push("Set-PSReadLineKeyHandler -Key Tab,RightArrow -ScriptBlock {")
+    script.push("param($$key);$$tab=$$key.Key -eq 'Tab';")
+    script.push("$$line=$$null;$$pos=0;[Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$$line,[ref]$$pos);")
+    script.push("if($$pos -eq $$line.Length){")
+    script.push("[Microsoft.PowerShell.PSConsoleReadLine]::AcceptSuggestion();")
+    script.push("$$after=$$null;[Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$$after,[ref]$$pos);")
+    script.push("if($$after -ne $$line){")
+    script.push("if($$after -notmatch '^\\s*(cd|sl|chdir|set-location)\\s+(.+)$$'){return};")
+    script.push("$$dest=$$Matches[2].Trim().Trim([char]34,[char]39).Replace('/','\\').TrimEnd('\\');")
+    script.push("if($$dest -ne '.' -and $$dest -ne $$PWD.ProviderPath.TrimEnd('\\')){return};")
+    script.push("[Microsoft.PowerShell.PSConsoleReadLine]::Undo()}}")
+    script.push("elseif(!$$tab){[Microsoft.PowerShell.PSConsoleReadLine]::ForwardChar()};")
+    script.push("if($$tab){[Microsoft.PowerShell.PSConsoleReadLine]::TabCompleteNext()}}}")
+    script
+}
 
 pub fn configure_powershell(mut l: Launch, enabled: bool, modules: str, inherited: str) {
     if !enabled {
@@ -58,7 +75,7 @@ pub fn configure_powershell(mut l: Launch, enabled: bool, modules: str, inherite
         l.env.push(("VEIN_PS_MODULES", modules.clone()))
         restore = "$$env:PSModulePath=($$env:PSModulePath.Split(';') | Where-Object { $$_ -ne $$env:VEIN_PS_MODULES }) -join ';';$$env:VEIN_PS_MODULES=$$null;"
     }
-    l.args[3] = "$restore$PREDICT;$POWERSHELL_HOOK"
+    l.args[3] = "$restore${prediction_hook()};$POWERSHELL_HOOK"
 }
 
 /// Cómo lanzar `shell`. `program` es la ruta encontrada, `hooks` la carpeta con los scripts de

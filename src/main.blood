@@ -300,6 +300,10 @@ priv fn loop_until_quit(mut a: App, mut r: Rig, session: str) needs { Sys, Win32
                     // Solo retenemos el cuadro intermedio de este panel, sin frenar el PTY.
                     if a.panes[i].awaiting_prompt(a.now) { continue }
                     if a.panes[i].state.has_pending_snapshot() { a.panes[i].state.flush_snapshot() }
+                    if id != r.incoming && a.panes[i].shell is .PowerShell | .Pwsh && !a.panes[i].act.running {
+                        let cwd = a.panes[i].cwd.clone()
+                        filter_prediction(mut a.panes[i].state, cwd)
+                    }
                     if a.panes[i].state.has_pending_media_sync() { a.panes[i].state.sync_gpu_media(mut r.sh) }
                     a.panes[i].state.dirty = false
                 }
