@@ -31,7 +31,9 @@ static BOOL take(HMODULE m) {
 }
 
 // Ruta de `name` en la carpeta del programa. Nunca se busca en otro lado.
-static BOOL beside(wchar_t *out, DWORD cap, const wchar_t *name) {
+BOOL vein_beside(wchar_t *out, DWORD cap, const wchar_t *name);
+
+BOOL vein_beside(wchar_t *out, DWORD cap, const wchar_t *name) {
     DWORD n = GetModuleFileNameW(NULL, out, cap);
     if (n == 0 || n >= cap) return FALSE;
     while (n > 0 && out[n - 1] != L'\\') n--;
@@ -47,7 +49,7 @@ static BOOL CALLBACK load(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
     (void)ctx;
     wchar_t path[1024];
     // Sin OpenConsole.exe la biblioteca no puede abrir nada, así que van juntos.
-    if (beside(path, 1024, L"OpenConsole.exe") && beside(path, 1024, L"conpty.dll") && take(LoadLibraryExW(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH))) return TRUE;
+    if (vein_beside(path, 1024, L"OpenConsole.exe") && vein_beside(path, 1024, L"conpty.dll") && take(LoadLibraryExW(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH))) return TRUE;
     (void)take(GetModuleHandleW(L"kernel32.dll"));
     return TRUE;
 }
