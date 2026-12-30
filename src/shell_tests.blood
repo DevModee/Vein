@@ -25,6 +25,8 @@ test "PowerShell acepta sugerencias locales y conserva Tab sin predicción" {
     let l = launch_for(.PowerShell, "powershell.exe", "", "", "")
     configure_powershell(mut l, true, "C:\\Vein\\modules", "C:\\PS")
     assert l.env[0].1 == "C:\\Vein\\modules;C:\\PS"
+    assert l.env[1] == ("VEIN_PS_MODULES", "C:\\Vein\\modules")
+    assert l.args[3].contains("$$env:VEIN_PS_MODULES=$$null")
     assert l.args[3].contains("-PredictionSource History")
     assert l.args[3].contains("AcceptSuggestion()") && l.args[3].contains("TabCompleteNext()")
     assert l.args[3].contains("]133;C") && !l.args[3].contains("\"")

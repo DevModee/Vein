@@ -55,7 +55,8 @@ pub fn configure_powershell(mut l: Launch, enabled: bool, modules: str, inherite
     let restore: str = ""
     if !modules.is_empty() && !modules.contains(";") {
         l.env.push(("PSModulePath", "$modules;$inherited"))
-        restore = "$$env:PSModulePath=($$env:PSModulePath.Split(';') | Where-Object { $$_ -ne ($$env:LOCALAPPDATA+'\\Vein\\modules') }) -join ';';"
+        l.env.push(("VEIN_PS_MODULES", modules.clone()))
+        restore = "$$env:PSModulePath=($$env:PSModulePath.Split(';') | Where-Object { $$_ -ne $$env:VEIN_PS_MODULES }) -join ';';$$env:VEIN_PS_MODULES=$$null;"
     }
     l.args[3] = "$restore$PREDICT;$POWERSHELL_HOOK"
 }
