@@ -60,9 +60,17 @@ Everything is kept in `settings.json`, in the data folder.
 | Clear | Ctrl+Shift+K | ⌘K |
 | Copy, paste | Ctrl+C with a selection, Ctrl+V | ⌘C, ⌘V |
 
+## PowerShell suggestions on Windows
+
+Start typing a command you have used before. PowerShell shows the rest in gray. Press Tab or → to accept it, edit it if needed, then press Enter to run it. With no suggestion, Tab completes commands and paths. Suggestions use only local PowerShell history.
+
+You can turn this off in Settings under Behavior. The change applies to new panes. Vein includes a private copy of [PSReadLine](https://github.com/PowerShell/PSReadLine) for Windows PowerShell 5.1. PowerShell 7 uses its own module and needs PSReadLine 2.2.6 or newer. Your PowerShell profile stays untouched.
+
 ## Your data
 
-The session stores folders, names and splits, never output or commands. The usage view counts tokens from the logs Claude Code and Codex already keep on your computer. Vein sends nothing anywhere.
+The session stores folders, names and splits, never output or commands. The usage view counts tokens from the logs Claude Code and Codex already keep on your computer. Vein sends none of it anywhere.
+
+On Windows, installed copies check GitHub for the latest stable release ten seconds after opening and every four hours. Vein checks the download against both GitHub's SHA-256 digest and `SHA256SUMS.txt`, then checks the executable version. Open panes keep running. The new version starts the next time you open Vein. Turn off "Update automatically" in Settings under Behavior to disable these requests. The last check is recorded in `update.log` in the data folder. On macOS and Linux, updates are manual.
 
 | System | Data folder |
 |---|---|
@@ -78,7 +86,7 @@ You need Blood 0.0.25. On Windows it also needs LLVM and the Visual Studio C++ t
     blood build vein.main -o build/vein.exe
     Install.cmd
 
-`Install.cmd` also downloads Microsoft's console host from NuGet with `scripts/conpty.ps1`. It prints text several times faster than the one in Windows, which Vein uses if the download fails.
+When installing from source, `Install.cmd` downloads PSReadLine from PowerShell Gallery and Microsoft's console host from NuGet. Both versions and checksums are pinned in `scripts/psreadline.ps1` and `scripts/conpty.ps1`. The Windows release includes both components and their licenses.
 
 On macOS and Linux, `scripts/install.sh` compiles and installs. Linux also needs Clang 19, wgpu-native and the desktop libraries listed in the workflow.
 

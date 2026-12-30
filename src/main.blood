@@ -4,6 +4,9 @@ namespace vein
 priv const FRAME_NS: u64 = 8_000_000
 priv const SPIN_NS: u64 = 100_000_000
 priv const SAVE_NS: u64 = 2_000_000_000
+/// Al rato de abrir y después cada tanto se busca una versión nueva.
+priv const FIRST_UPDATE_NS: u64 = 10_000_000_000
+priv const UPDATE_NS: u64 = 14_400_000_000_000
 priv const EVENTS: u64 = 256
 priv const IME_CAP: u64 = 4096
 /// El driver de AMD deja un hilo girando al 100 % hasta que la ventana presenta unos 128 cuadros.
@@ -203,6 +206,20 @@ priv fn spinning(a: App) -> bool {
     false
 }
 
+/// Busca versiones nuevas en segundo plano y avisa cuando ya quedó instalada una. `next` es la hora de la próxima vez.
+priv fn sync_update(mut a: App, mut next: u64) needs { Win32 } {
+    if std.os.target() is .Windows {
+        if next == 0 { next = a.now + FIRST_UPDATE_NS }
+        if Win32.update_state() == 2 {
+            toast(mut a, a.t("Vein was updated. Open it again to use the new version"))
+            a.toast_until = a.now + 8_000_000_000
+        }
+        if a.now < next { return }
+        next = a.now + UPDATE_NS
+        if a.prefs.auto_update { let _ = Win32.update_start() }
+    }
+}
+
 priv fn loop_until_quit(mut a: App, mut r: Rig, session: str) needs { Sys, Win32 } {
     let last_draw: u64 = 0
     let last_save: u64 = 0
@@ -213,6 +230,7 @@ priv fn loop_until_quit(mut a: App, mut r: Rig, session: str) needs { Sys, Win32
     let shown = false
     let frames: u64 = 0
     let pulses: str = ""
+    let next_update: u64 = 0
     let evs = std.buf.filled<ui.engine.HostEvent>(EVENTS, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0i32, b: 0i32, t_ns: 0u64 })
     while r.sh.is_open() && !r.quit {
         a.now = std.sys.Clock.now()
@@ -225,6 +243,7 @@ priv fn loop_until_quit(mut a: App, mut r: Rig, session: str) needs { Sys, Win32
             if acts.len() > 0 { apply(mut a, mut r, id, move acts) }
         }
         list_dirs(mut a)
+        sync_update(mut a, mut next_update)
         if a.overlay is .Usage { a.usage_last = true } else if a.overlay is .Settings { a.usage_last = false }
         if a.gliding() { a.dirty = true } else if a.glide.at > 0 { a.glide = Glide {}; a.dirty = true }
         if a.overlay is .Usage { reading = read_usage(mut a, index, reading) } else { reading = false }
