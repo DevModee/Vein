@@ -71,6 +71,10 @@ Everything is kept in `settings.json`, in the data folder.
 | Show or hide the sidebar | Ctrl+Shift+B | ⌘B |
 | Clear | Ctrl+Shift+K | ⌘K |
 | Copy, paste | Ctrl+C with a selection, Ctrl+V | ⌘C, ⌘V |
+| Copy the last command output | Ctrl+Shift+X | ⇧⌘C |
+| Previous, next command | Ctrl+Shift+↑, Ctrl+Shift+↓ | ⌘↑, ⌘↓ |
+
+Restored veins start their shells the first time you open them.
 
 ## PowerShell suggestions on Windows
 
@@ -82,7 +86,7 @@ You can turn this off in Settings under Behavior. The change applies to new pane
 
 The session stores folders, names and splits, never output or commands. The usage view counts tokens from the logs Claude Code and Codex already keep on your computer. Vein sends none of it anywhere.
 
-On Windows, copies installed with Install.cmd check GitHub for the latest stable release ten seconds after opening and every four hours. Vein checks the download against both GitHub's SHA-256 digest and `SHA256SUMS.txt`, then checks the executable version. Open panes keep running. The new version starts the next time you open Vein. Turn off "Update automatically" in Settings under Behavior to disable these requests. The last check is recorded in `update.log` in the data folder. On macOS and Linux, updates are manual.
+On Windows, copies installed with Install.cmd check GitHub for the latest stable release when they open and every four hours. Vein checks the download against both GitHub's SHA-256 digest and `SHA256SUMS.txt`, then checks the executable version. Open panes keep running. A button in the top bar restarts Vein into the new version, and asks first if something is still working. Otherwise the new version starts the next time you open Vein. Turn off "Update automatically" in Settings under Behavior to stop the automatic requests. "Check for updates" in the command palette still works. The last check is recorded in `update.log` in the data folder. On macOS and Linux, updates are manual.
 
 | System | Data folder |
 |---|---|
