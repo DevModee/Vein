@@ -30,9 +30,18 @@ pub extern service Win32 {
     /// Zonas de la barra que reciben clics, como x, y, ancho y alto. Es de `pkg/ui`.
     @target(os: "windows")
     priv fn set_titlebar(hwnd: u64, height: f32, flags: u32, @ptr rects: [f32], count: u32) -> u32 = "blood_win_set_titlebar";
-    /// Busca una versión nueva en otro proceso. Es de `native/update_win.c`, como la que sigue.
+    /// Pregunta desde otro hilo si salió una versión nueva. Es de `native/update_win.c`, como las que siguen.
+    @target(os: "windows")
+    priv fn check_start() -> i32 = "vein_check_start";
+    @target(os: "windows")
+    priv fn check_state() -> i32 = "vein_check_state";
+    @target(os: "windows")
+    priv fn check_version() -> u32 = "vein_check_version";
+    /// Instala la versión nueva en otro proceso.
     @target(os: "windows")
     priv fn update_start() -> i32 = "vein_update_start";
     @target(os: "windows")
     priv fn update_state() -> i32 = "vein_update_state";
+    @target(os: "windows")
+    priv fn relaunch() -> i32 = "vein_update_relaunch";
 }

@@ -1,5 +1,5 @@
 # Installs the latest release from GitHub if it is newer than this one. Vein runs it from its own folder.
-# Exit codes: 0 nothing to do, 10 updated, 1 failed (see update.log in the data folder).
+# Exit codes: 0 already current, 10 updated, 11 another window is updating, 1 failed (see update.log in the data folder).
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $repo = 'https://github.com/DevModee/Vein/releases'
@@ -13,7 +13,7 @@ function Write-Result([string]$text) {
 }
 
 $one = New-Object Threading.Mutex $false, 'VeinUpdate'
-try { if (-not $one.WaitOne(0)) { exit 0 } } catch [Threading.AbandonedMutexException] { }
+try { if (-not $one.WaitOne(0)) { exit 11 } } catch [Threading.AbandonedMutexException] { }
 $temp = Join-Path ([IO.Path]::GetTempPath()) "vein-update-$([guid]::NewGuid())"
 try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
