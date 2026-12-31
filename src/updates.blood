@@ -61,7 +61,7 @@ pub fn Update.checked(mut u: Update, state: i32, version: u32, now: u64, auto: b
         u.stage = .Available
         u.install = auto
     }
-    .None
+    if asked { .Some("Vein {} is available") } else { .None }
 }
 
 /// Cómo va el instalador: 2 la versión nueva quedó en disco, 3 falló, 4 estaba ocupado.
