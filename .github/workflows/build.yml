@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 env:
-  BLOOD_VERSION: "0.0.25"
+  BLOOD_VERSION: "0.0.28"
   WGPU_VERSION: v29.0.1.1
   # Runs on any 64-bit CPU, not only on ones like the runner's.
   BLOOD_CPU: generic

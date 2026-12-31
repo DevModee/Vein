@@ -96,7 +96,7 @@ On Windows, copies installed with Install.cmd check GitHub for the latest stable
 
 ## Build from source
 
-You need Blood 0.0.25. On Windows it also needs LLVM and the Visual Studio C++ tools. If the build stops at `__asm__`, use the Windows SDK 10.0.22621, as [the workflow](.github/workflows/build.yml) does: it is [a known problem](https://github.com/anomalyco/blood/issues/214).
+You need Blood 0.0.28. On Windows it also needs LLVM and the Visual Studio C++ tools. If the build stops at `__asm__`, use the Windows SDK 10.0.22621, as [the workflow](.github/workflows/build.yml) does: it is [a known problem](https://github.com/anomalyco/blood/issues/214).
 
     blood pkg fetch
     blood build vein.main -o build/vein.exe
