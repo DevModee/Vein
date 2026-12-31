@@ -153,8 +153,8 @@ pub const FONT_SMALL: f32 = 11.5
 
 pub fn ink(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
 
-priv fn rgb(v: u32) -> ui.terminal.Srgb {
-    ui.terminal.Srgb {
+priv fn rgb(v: u32) -> vt.Rgb {
+    vt.Rgb {
         r: ((v >> 16) & 255u32).to_u8(),
         g: ((v >> 8) & 255u32).to_u8(),
         b: (v & 255u32).to_u8(),

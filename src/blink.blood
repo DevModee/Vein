@@ -38,7 +38,7 @@ pub fn App.blinking(a: App) -> Option<(u64, u64)> {
 }
 
 /// Lo que había en el panel antes de mezclar el cursor.
-pub struct Undimmed { on: bool, cursor: Option<vt.Rgb>, text: ui.terminal.Srgb }
+pub struct Undimmed { on: bool, cursor: Option<vt.Rgb>, text: vt.Rgb }
 
 priv fn blend_part(x: u8, y: u8, k: f32) -> u8 { std.f32.round(x.to_f32() + (y.to_f32() - x.to_f32()) * k).to_u8() }
 
@@ -75,7 +75,7 @@ pub fn dim(mut s: ui.terminal.PaneState, step: u64) -> Undimmed {
     let (ink, back) = under(s)
     s.snap_palette.cursor_override = .Some(blend(back, s.snap_palette.get(.Cursor), k))
     let t = blend(ink, vt.Rgb.new(was.text.r, was.text.g, was.text.b), k)
-    s.snap_theme.cursor_text = ui.terminal.Srgb { r: t.r, g: t.g, b: t.b }
+    s.snap_theme.cursor_text = vt.Rgb { r: t.r, g: t.g, b: t.b }
     was
 }
 
