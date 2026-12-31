@@ -1,0 +1,61 @@
+namespace vein
+
+priv const UPDATE_SEC: u64 = 1_000_000_000
+
+test "consulta apenas abre y después cada cuatro horas" {
+    let u = Update {}
+    assert u.due(5 * UPDATE_SEC)
+    assert !u.due(6 * UPDATE_SEC)
+    assert u.due(5 * UPDATE_SEC + 14_400 * UPDATE_SEC)
+}
+
+test "con actualización automática se instala sola y termina pidiendo reiniciar" {
+    let u = Update {}
+    assert u.checked(2, 1006, UPDATE_SEC, true) is .None
+    assert u.stage == .Available
+    assert u.take_install(UPDATE_SEC)
+    assert u.stage == .Installing && !u.take_install(UPDATE_SEC)
+    assert u.installed(2, 2 * UPDATE_SEC) is .Some(_)
+    assert u.stage == .Ready
+    // La consulta siguiente encuentra la misma versión y no la vuelve a bajar.
+    assert u.checked(2, 1006, 3 * UPDATE_SEC, true) is .None
+    assert u.stage == .Ready && !u.take_install(3 * UPDATE_SEC)
+}
+
+test "sin actualización automática solo se avisa" {
+    let u = Update {}
+    let _ = u.checked(2, 1006, UPDATE_SEC, false)
+    assert u.stage == .Available && u.label() == .Some("Update to {}")
+    assert !u.take_install(UPDATE_SEC)
+}
+
+test "si otra ventana está instalando se vuelve a probar" {
+    let u = Update {}
+    let _ = u.checked(2, 1006, UPDATE_SEC, true)
+    assert u.take_install(UPDATE_SEC)
+    assert u.installed(4, UPDATE_SEC) is .None
+    assert u.stage == .Installing
+    assert !u.take_install(10 * UPDATE_SEC)
+    assert u.take_install(40 * UPDATE_SEC)
+}
+
+test "sin red se reintenta pronto y solo se avisa si se preguntó a mano" {
+    let u = Update {}
+    assert u.due(UPDATE_SEC)
+    assert u.checked(4, 0, UPDATE_SEC, true) is .None
+    assert u.due(302 * UPDATE_SEC)
+    u.asked = true
+    assert u.checked(4, 0, 303 * UPDATE_SEC, true) == .Some("Could not check for updates")
+    u.asked = true
+    assert u.checked(3, 1005, 304 * UPDATE_SEC, true) == .Some("Vein is up to date")
+    assert u.stage == .None && !u.asked
+}
+
+test "un fallo ofrece reintentar y la versión se escribe con puntos" {
+    let u = Update {}
+    let _ = u.checked(2, 1006, UPDATE_SEC, true)
+    let _ = u.take_install(UPDATE_SEC)
+    assert u.installed(3, UPDATE_SEC) is .Some(_)
+    assert u.label() == .Some("Retry update")
+    assert version_name(1006) == "0.1.6" && version_name(12003004) == "12.3.4"
+}

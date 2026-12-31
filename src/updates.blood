@@ -1,0 +1,83 @@
+/// En qué anda la actualización, desde que se descubre hasta que pide reiniciar. Acá no se toca
+/// Windows: `main` pasa lo que informa `native/update_win.c` y hace lo que se le pide.
+namespace vein
+
+/// Además de al abrir, cada tanto.
+priv const CHECK_NS: u64 = 14_400_000_000_000
+/// Sin red al abrir (recién prendida la PC, por ejemplo) se vuelve a probar antes.
+priv const RECHECK_NS: u64 = 300_000_000_000
+/// Otra ventana está instalando.
+priv const BUSY_NS: u64 = 30_000_000_000
+
+@derive(Copy, Eq, Show)
+pub enum Stage { None, Available, Installing, Ready, Failed }
+
+pub struct Update {
+    pub stage: Stage = .None,
+    /// La versión nueva como la da `update_win.c`: 0.1.6 es 1006.
+    pub version: u32 = 0,
+    /// Se pidió consultar a mano y falta contestar.
+    pub asked: bool = false,
+    /// Hay que lanzar el instalador.
+    pub install: bool = false,
+    pub next_check: u64 = 0,
+    pub retry_at: u64 = 0,
+}
+
+pub fn version_name(v: u32) -> str { "${v / 1000000}.${v / 1000 % 1000}.${v % 1000}" }
+
+/// Lo que dice el botón de la barra, con `{}` donde va la versión.
+pub fn Update.label(u: Update) -> Option<str> {
+    match u.stage {
+        .None => .None,
+        .Available => .Some("Update to {}"),
+        .Installing => .Some("Downloading {}"),
+        .Ready => .Some("Restart to update"),
+        .Failed => .Some("Retry update"),
+    }
+}
+
+/// Toca consultar: la primera vez apenas abre.
+pub fn Update.due(mut u: Update, now: u64) -> bool {
+    if now < u.next_check { return false }
+    u.next_check = now + CHECK_NS
+    true
+}
+
+/// Resultado de una consulta: 2 hay una más nueva, 3 ya es la última, 4 no se pudo. Devuelve el
+/// aviso que corresponde mostrar, si hay.
+pub fn Update.checked(mut u: Update, state: i32, version: u32, now: u64, auto: bool) -> Option<str> {
+    if state < 2 { return .None }
+    let asked = u.asked
+    u.asked = false
+    if state == 4 {
+        u.next_check = now + RECHECK_NS
+        return if asked { .Some("Could not check for updates") } else { .None }
+    }
+    if state == 3 { return if asked { .Some("Vein is up to date") } else { .None } }
+    // La que ya se está bajando o quedó lista no se vuelve a empezar.
+    if version != u.version || u.stage is .None | .Available | .Failed {
+        u.version = version
+        u.stage = .Available
+        u.install = auto
+    }
+    .None
+}
+
+/// Cómo va el instalador: 2 la versión nueva quedó en disco, 3 falló, 4 estaba ocupado.
+pub fn Update.installed(mut u: Update, state: i32, now: u64) -> Option<str> {
+    if state == 2 { u.stage = .Ready; return .Some("Vein {} is ready. Restart to use it") }
+    if state == 3 { u.stage = .Failed; return .Some("Could not update Vein") }
+    if state == 4 { u.retry_at = now + BUSY_NS }
+    .None
+}
+
+/// Verdadero una vez cada vez que hay que lanzar el instalador.
+pub fn Update.take_install(mut u: Update, now: u64) -> bool {
+    let retry = u.retry_at > 0 && now >= u.retry_at
+    if !u.install && !retry { return false }
+    u.install = false
+    u.retry_at = 0
+    u.stage = .Installing
+    true
+}
