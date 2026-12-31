@@ -92,13 +92,32 @@ pub fn usable_dir(path: str) -> bool needs { std.sys.Fs } {
     if (try std.sys.Fs.stat(path)).ok() is .Some(st) { st.kind is .Dir } else { false }
 }
 
-/// Crea el panel y lanza su shell en `cwd`; si la carpeta ya no existe, en la personal.
-pub fn spawn_pane(mut a: App, mut r: Rig, id: u64, shell: Shell, cwd: str, area: ui.Rect) needs { Sys } {
+/// Crea el panel en `cwd`; si la carpeta ya no existe, en la personal. Con `later` la shell no arranca
+/// hasta que el panel se ve.
+pub fn spawn_pane(mut a: App, mut r: Rig, id: u64, shell: Shell, cwd: str, area: ui.Rect, later: bool = false) needs { Sys } {
     let size = a.metrics.grid_for(area.w, area.h)
     let state = ui.terminal.PaneState.with_scrollback(size.rows, size.cols, .Dark, a.prefs.scrollback, ui.terminal.HostPlatform.current())
     // El fondo lo pinta la ventana, que redondea las esquinas.
     state.bg_alpha = 0.0
     state.color_emoji_icons = r.sh.has_cap(ui.CAP_ICONS)
+    let remote = shell is .Wsl && cwd.starts_with("/")
+    let dir: str = if remote || usable_dir(cwd) { cwd.clone() } else { a.home.clone() }
+    let project = project_of(dir)
+    a.panes.push(Pane {
+        id, shell, state: move state, act: Activity {}, scan: MarkScan.new(), project: move project, launch: "",
+        cwd: move dir, title: "", command: "", pending: true,
+    })
+    style_pane(mut a, a.panes.len() - 1, true)
+    if !later { start_pane(mut a, mut r, a.panes.len() - 1) }
+    a.dirty = true
+}
+
+/// Lanza la shell de un panel que todavía no la tiene.
+priv fn start_pane(mut a: App, mut r: Rig, i: u64) needs { Sys } {
+    a.panes[i].pending = false
+    let shell = a.panes[i].shell
+    let cwd = a.panes[i].cwd.clone()
+    let size = a.panes[i].state.term.size()
     let program = shell.tag()
     for s in a.shells { if s.shell == shell { program = s.program.clone() } }
     let remote = shell is .Wsl && cwd.starts_with("/")
@@ -109,25 +128,18 @@ pub fn spawn_pane(mut a: App, mut r: Rig, id: u64, shell: Shell, cwd: str, area:
         configure_powershell(mut l, a.prefs.suggestions, if bundled { r.modules.clone() } else { "" }, std.sys.Env.var("PSModulePath") ?? "")
     }
     l.env.push(("TERM_PROGRAM", "vein"))
-    let act = Activity {}
     let started: Result<ui.terminal.LocalSession, std.sys.IoError> = try {
         .Ok(ui.terminal.LocalSession.spawn_with_env(l.program, l.args.view_of(), dir, size, l.env.view_of())?)
     } catch { e => .Err(e) }
     match move started {
-        .Ok(tty) => r.links.push(Link { pane: id, tty: move tty }),
+        .Ok(tty) => r.links.push(Link { pane: a.panes[i].id, tty: move tty }),
         .Err(_) => {
-            act.ended = true
+            a.panes[i].act.ended = true
             let none: Vec<ui.terminal.PaneAction> = []
-            state.feed(std.bytes.of_str("\x1b[31m${a.t1("Could not open {}.", shell.label())}\x1b[0m\r\n${a.t("Enter closes this pane.")}\r\n").view_of(), a.now, mut none)
+            let text: str = "\x1b[31m${a.t1("Could not open {}.", shell.label())}\x1b[0m\r\n${a.t("Enter closes this pane.")}\r\n"
+            a.panes[i].state.feed(std.bytes.of_str(text).view_of(), a.now, mut none)
         }
     }
-    let project = project_of(if remote { cwd } else { dir })
-    a.panes.push(Pane {
-        id, shell, state: move state, act, scan: MarkScan.new(), project: move project, launch: "",
-        cwd: if remote { cwd.clone() } else { move dir }, title: "", command: "",
-    })
-    style_pane(mut a, a.panes.len() - 1, true)
-    a.dirty = true
 }
 
 priv fn kill_link(mut r: Rig, pane: u64) needs { Sys } {
@@ -166,6 +178,8 @@ pub fn relayout(mut a: App, mut r: Rig) needs { Sys } {
         let on = a.focused && p.pane == focus && !a.overlay.shown()
         if a.panes[i].state.focused != on { a.panes[i].state.handle_input(.Focus(on), a.now, mut acts) }
         a.panes[i].state.dim_alpha = if many && p.pane != focus { a.prefs.dim_inactive.to_f32() / 100.0 } else { 0.0 }
+        // Con el tamaño ya puesto, la shell de una vena restaurada arranca al mostrarse.
+        if a.panes[i].pending { start_pane(mut a, mut r, i) }
         apply(mut a, mut r, p.pane, move acts)
     }
     a.dirty = true
@@ -448,7 +462,7 @@ pub fn open_saved(mut a: App, mut r: Rig, v: SavedVein, panes: [SavedPane]) -> b
             let have = false
             for x in a.shells { if x.shell == want { have = true } }
             let id = r.fresh_id()
-            spawn_pane(mut a, mut r, id, if have { want } else { a.shells[0].shell }, p.cwd, a.body())
+            spawn_pane(mut a, mut r, id, if have { want } else { a.shells[0].shell }, p.cwd, a.body(), true)
             if old == v.focus { focus = id }
             tree.nodes[i] = .Leaf(id)
             break

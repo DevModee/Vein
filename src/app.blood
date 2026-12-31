@@ -26,6 +26,8 @@ pub struct Pane {
     pub command: str,
     /// Hasta cuándo conservar el cuadro anterior si PowerShell solo adelantó el cursor.
     pub prompt_until: u64 = 0,
+    /// Vena restaurada que todavía no se mostró: su shell arranca la primera vez que se ve.
+    pub pending: bool = false,
 }
 
 /// Tanto tick como flush_snapshot pueden publicar el salto antes del prompt.
