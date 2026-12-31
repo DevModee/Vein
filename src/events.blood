@@ -377,6 +377,24 @@ pub fn copy(mut a: App, mut r: Rig) needs { Sys } {
     toast(mut a, a.t("Copied"))
 }
 
+priv fn copy_output(mut a: App, mut r: Rig) needs { Sys } {
+    let .Some(i) = a.focus_ix() else { return }
+    let running = a.panes[i].act.running
+    let text = last_output(mut a.panes[i].state.term, running)
+    if text.is_empty() { toast(mut a, a.t("There is no output to copy")); return }
+    let _ = r.sh.clipboard_write(text)
+    toast(mut a, a.t("Copied the last output"))
+}
+
+priv fn jump_prompt(mut a: App, mut r: Rig, by: i64) needs { Sys } {
+    let .Some(i) = a.focus_ix() else { return }
+    let acts: Vec<ui.terminal.PaneAction> = []
+    let id = a.panes[i].id
+    a.panes[i].state.handle_input(.JumpPrompt(by), a.now, mut acts)
+    apply(mut a, mut r, id, move acts)
+    a.dirty = true
+}
+
 pub fn dismiss(mut a: App, mut r: Rig) needs { Sys } {
     a.field = .None
     a.capture = .None
@@ -567,6 +585,9 @@ pub fn run(mut a: App, mut r: Rig, act: Action) needs { Sys } {
         }
         .Copy => copy(mut a, mut r),
         .Paste => paste(mut a, mut r),
+        .CopyOutput => copy_output(mut a, mut r),
+        .PrevPrompt => jump_prompt(mut a, mut r, -1),
+        .NextPrompt => jump_prompt(mut a, mut r, 1),
         .Sidebar => { begin_glide(mut a); a.sidebar = !a.sidebar; relayout(mut a, mut r) }
         .Palette | .Usage | .Closed | .OpenIn => {
             close_find(mut a)

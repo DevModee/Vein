@@ -20,6 +20,10 @@ pub enum Action {
     Clear,
     Copy,
     Paste,
+    CopyOutput,
+    /// Saltar al prompt anterior o siguiente del historial.
+    PrevPrompt,
+    NextPrompt,
     Sidebar,
     Palette,
     Usage,
@@ -47,7 +51,7 @@ pub fn Action.id(a: Action) -> str {
 }
 
 /// Comandos fijos, en el orden en que los muestra la paleta sin texto: título, atajo y atajo en macOS.
-priv const CATALOG: [(Action, str, str, str); 27] = [
+priv const CATALOG: [(Action, str, str, str); 30] = [
     (.NewVein, "New vein", "Ctrl+Shift+T", "⌘T"),
     (.OpenIn, "New vein in a folder", "Ctrl+Shift+O", "⌘O"),
     (.Closed, "Reopen a closed vein", "Ctrl+Shift+H", "⇧⌘H"),
@@ -62,6 +66,9 @@ priv const CATALOG: [(Action, str, str, str); 27] = [
     (.Clear, "Clear the terminal", "Ctrl+Shift+K", "⌘K"),
     (.Copy, "Copy", "Ctrl+Shift+C", "⌘C"),
     (.Paste, "Paste", "Ctrl+V", "⌘V"),
+    (.CopyOutput, "Copy the last command output", "Ctrl+Shift+X", "⇧⌘C"),
+    (.PrevPrompt, "Jump to the previous command", "Ctrl+Shift+↑", "⌘↑"),
+    (.NextPrompt, "Jump to the next command", "Ctrl+Shift+↓", "⌘↓"),
     (.NextVein, "Next vein", "Ctrl+Tab", "⌃⇥"),
     (.PrevVein, "Previous vein", "Ctrl+Shift+Tab", "⌃⇧⇥"),
     (.Focus(.Left), "Focus left", "Alt+←", "⌥⌘←"),

@@ -1,7 +1,7 @@
 /// Textos de la interfaz. El inglés es la clave; cada idioma más es una tabla.
 namespace vein
 
-pub const SPANISH: [(str, str); 198] = [
+pub const SPANISH: [(str, str); 203] = [
     ("1 model", "1 modelo"),
     ("30 days", "30 días"),
     ("7 days", "7 días"),
@@ -53,7 +53,9 @@ pub const SPANISH: [(str, str); 198] = [
     ("Command palette", "Paleta de comandos"),
     ("Commands", "Comandos"),
     ("Copied", "Copiado"),
+    ("Copied the last output", "Se copió la última salida"),
     ("Copy", "Copiar"),
+    ("Copy the last command output", "Copiar la salida del último comando"),
     ("Copy when selecting", "Copiar al seleccionar"),
     ("Could not open the folder", "No se pudo abrir la carpeta"),
     ("Could not open the link", "No se pudo abrir el enlace"),
@@ -86,6 +88,8 @@ pub const SPANISH: [(str, str); 198] = [
     ("Interface font", "Letra de la interfaz"),
     ("Interface size", "Tamaño de la interfaz"),
     ("Joins signs like != and => in Maple Mono. Other fonts keep their own.", "Une signos como != y => en Maple Mono. Las demás letras usan las suyas."),
+    ("Jump to the next command", "Ir al comando siguiente"),
+    ("Jump to the previous command", "Ir al comando anterior"),
     ("Language", "Idioma"),
     ("Less: {}", "Menos: {}"),
     ("Ligatures", "Ligaduras"),
@@ -94,6 +98,7 @@ pub const SPANISH: [(str, str); 198] = [
     ("Looking for logs", "Buscando registros"),
     ("Looks for a new release on GitHub every four hours", "Busca una versión nueva en GitHub cada cuatro horas"),
     ("PowerShell suggestions", "Sugerencias en PowerShell"),
+    ("There is no output to copy", "No hay salida para copiar"),
     ("Use local history in new panes. Accept with Tab or Right", "Usá el historial local en paneles nuevos. Aceptá con Tab o →"),
     ("Magenta", "Magenta"),
     ("Margin", "Margen"),
