@@ -425,15 +425,28 @@ priv fn accept(mut a: App, mut r: Rig) needs { Sys } {
         .ClosePane { pane, .. } => close_pane(mut a, mut r, pane),
         .CloseVein { vein, .. } => close_vein(mut a, mut r, vein),
         .Quit(_) => r.quit = true,
+        .Restart(_) => { r.restart = true; r.quit = true }
         .Reset => { a.prefs = Prefs {}; save_prefs(mut a, mut r); open_settings(mut a, mut r) }
         .None | .Usage | .Settings => {}
     }
     relayout(mut a, mut r)
 }
 
-pub fn ask_quit(mut a: App, mut r: Rig) needs { Sys } {
+priv fn busy_veins(a: App) -> u64 {
     let n: u64 = 0
     for v in a.veins { if running_in(a, v.tree.leaves().view_of()) is .Some(_) { n += 1 } }
+    n
+}
+
+priv fn ask_restart(mut a: App, mut r: Rig) needs { Sys } {
+    let n = busy_veins(a)
+    if n == 0 || !a.prefs.confirm_close { r.restart = true; r.quit = true; return }
+    a.overlay = .Restart(n)
+    relayout(mut a, mut r)
+}
+
+pub fn ask_quit(mut a: App, mut r: Rig) needs { Sys } {
+    let n = busy_veins(a)
     if n == 0 || !a.prefs.confirm_close { r.quit = true; return }
     a.overlay = .Quit(n)
     relayout(mut a, mut r)
@@ -482,8 +495,15 @@ pub fn on_pending(mut a: App, mut r: Rig) needs { Sys } {
             .AskReset => { a.field = .None; a.capture = .None; a.overlay = .Reset; a.dirty = true }
             .Accept => accept(mut a, mut r),
             .Dismiss => dismiss(mut a, mut r),
+            .UpdateClick => update_click(mut a, mut r),
         }
     }
+}
+
+/// El botón reinicia si la versión ya está; si no, la instala.
+priv fn update_click(mut a: App, mut r: Rig) needs { Sys } {
+    if a.update.stage is .Ready { ask_restart(mut a, mut r) }
+    else if a.update.stage is .Available | .Failed { a.update.install = true }
 }
 
 /// Abre una vena con un agente. El comando se escribe cuando la shell está lista.

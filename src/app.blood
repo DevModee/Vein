@@ -67,6 +67,8 @@ pub enum Overlay {
     /// Pegar varias líneas en una shell que las ejecutaría de una.
     Paste { text: str, lines: u64 },
     ClosePane { pane: u64, running: str },
+    /// Volver a abrir para usar la versión ya instalada.
+    Restart(u64),
     CloseVein { vein: u64, running: str },
     Quit(u64),
 }
@@ -93,6 +95,8 @@ pub enum Msg {
     AskReset,
     Accept,
     Dismiss,
+    /// El botón de la actualización.
+    UpdateClick,
 }
 
 /// Qué venas muestra la barra lateral.
@@ -116,6 +120,7 @@ pub struct App {
     pub home: str,
     pub mac: bool,
     pub updater: bool,
+    pub update: Update = Update {},
     pub prefs: Prefs,
     pub look: Look,
     /// Familias de letra de ancho fijo que hay en el sistema.
@@ -203,6 +208,9 @@ pub struct TopBar {
     pub usage_x: f32,
     pub gear_x: f32,
     pub menu_x: f32,
+    /// Botón de la actualización; con ancho cero no está.
+    pub update_x: f32,
+    pub update_w: f32,
 }
 
 pub fn App.top_bar(a: App, os: std.os.Os) -> TopBar {
@@ -212,19 +220,36 @@ pub fn App.top_bar(a: App, os: std.os.Os) -> TopBar {
     let gear_x = menu_x - BUTTON_W - 2.0
     let usage_x = gear_x - BUTTON_W - 2.0
     let x = if a.sidebar_shown() { a.side_w() } else { left + BUTTON_W + 6.0 }
-    let room = std.f32.max(TAB_MIN, usage_x - x - BUTTON_W - 14.0)
+    let update_w = a.update_width()
+    let update_x = usage_x - update_w - 8.0
+    let room = std.f32.max(TAB_MIN, (if update_w > 0.0 { update_x } else { usage_x }) - x - BUTTON_W - 14.0)
     let n = std.num.max<u64>(1, a.veins.len())
     let tab_w = std.f32.floor(std.f32.min(TAB_MAX, std.f32.max(TAB_MIN, room / n.to_f32())))
     let count = std.num.min(n, std.num.max<u64>(1, std.f32.floor(room / tab_w + 0.01).to_u64()))
     let first: u64 = if a.active >= count { a.active + 1 - count } else { 0 }
-    TopBar { toggle_x: left, x, tab_w, first, count, add_x: x + count.to_f32() * tab_w + 6.0, usage_x, gear_x, menu_x }
+    TopBar { toggle_x: left, x, tab_w, first, count, add_x: x + count.to_f32() * tab_w + 6.0, usage_x, gear_x, menu_x, update_x, update_w }
 }
 
 /// Partes de la barra que reciben clics; el resto mueve la ventana.
 pub fn TopBar.buttons(t: TopBar) -> Vec<ui.Rect> {
     let out: Vec<ui.Rect> = [ui.Rect.new(t.x, 0.0, t.count.to_f32() * t.tab_w, TOP_H)]
     for x in [t.toggle_x, t.add_x, t.usage_x, t.gear_x, t.menu_x] { out.push(ui.Rect.new(x, BUTTON_Y, BUTTON_W, BUTTON_H)) }
+    if t.update_w > 0.0 { out.push(ui.Rect.new(t.update_x, BUTTON_Y, t.update_w, BUTTON_H)) }
     out
+}
+
+pub fn App.update_text(a: App) -> str {
+    let .Some(key) = a.update.label() else { return "" }
+    a.t1(key, version_name(a.update.version))
+}
+
+/// En una ventana angosta el botón no entra; queda el comando en la paleta.
+priv fn App.update_width(a: App) -> f32 {
+    let text = a.update_text()
+    if text.is_empty() || a.win_w < 640.0 { return 0.0 }
+    let n: u64 = 0
+    for _ in text.chars() { n += 1 }
+    n.to_f32() * 7.0 + 22.0
 }
 
 pub fn App.side_w(a: App) -> f32 { a.prefs.sidebar_width.to_f32() }

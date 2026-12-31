@@ -43,6 +43,8 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
             .Paste { text, lines } => draw_confirm(a, mut v, lit, a.t1("Paste {} lines?", "$lines"),
                 a.t("This shell runs each line as soon as it gets it."), preview(text), a.t("Paste")),
             .ClosePane { running, .. } => draw_confirm(a, mut v, lit, a.t("Close this pane?"), a.t("Still running:"), running, a.t("Close")),
+            .Restart(n) => draw_confirm(a, mut v, lit, a.t("Restart to update Vein?"),
+                if n == 1 { a.t("One vein is still working and will be stopped.") } else { a.t1("{} veins are still working and will be stopped.", "$n") }, "", a.t("Restart")),
             .CloseVein { running, .. } => draw_confirm(a, mut v, lit, a.t("Close this vein?"), a.t("Still running:"), running, a.t("Close")),
             .Quit(n) => draw_confirm(a, mut v, lit, a.t("Quit Vein?"),
                 if n == 1 { a.t("One vein is still working and will be stopped.") } else { a.t1("{} veins are still working and will be stopped.", "$n") }, "", a.t("Quit")),
@@ -158,7 +160,7 @@ priv fn draw_top(a: App, mut v: ui.View<Msg>) {
     let count = soft(a, mut v, "tabs", t.count.to_f32())
     let first = soft(a, mut v, "first", t.first.to_f32())
     // En el camino nunca pisan los botones de la derecha.
-    let w = std.f32.min(soft(a, mut v, "tab_w", t.tab_w), (t.usage_x - from - BUTTON_W - 14.0) / std.f32.max(1.0, count))
+    let w = std.f32.min(soft(a, mut v, "tab_w", t.tab_w), ((if t.update_w > 0.0 { t.update_x } else { t.usage_x }) - from - BUTTON_W - 14.0) / std.f32.max(1.0, count))
     for i in t.first..std.num.min(a.veins.len(), t.first + t.count) {
         let at = soft(a, mut v, "tab_at${a.veins[i].id}", i.to_f32()) - first
         // La última crece desde cero en el lugar que le van dejando las otras.
@@ -174,6 +176,26 @@ priv fn draw_top(a: App, mut v: ui.View<Msg>) {
     glyph_at(a, mut v, "usage", t.usage_x, .Pulse, a.t("Agent usage"), .Usage)
     button_at(a, mut v, "gear", t.gear_x, "gearshape", a.t("Settings"), .Settings)
     button_at(a, mut v, "menu", t.menu_x, "ellipsis", a.t("Commands"), .Palette)
+    if t.update_w > 0.0 { draw_update(a, mut v, t) }
+}
+
+/// Fuerte cuando ya se puede reiniciar o hay que decidir; apagado mientras baja.
+priv fn draw_update(a: App, mut v: ui.View<Msg>, t: TopBar) {
+    let busy = a.update.stage is .Installing
+    let strong = a.update.stage is .Ready
+    let label = a.update_text()
+    let st = v.style(ui.Style {
+        radius: a.look.r_small, bg: .Some(ink(if strong { a.look.button } else { a.look.selected })),
+        hover_bg: .Some(ink(if strong { a.look.button_hot } else if busy { a.look.selected } else { a.look.pressed })),
+    })
+    place_at(mut v, "update", ui.Rect.new(t.update_x, BUTTON_Y, t.update_w, BUTTON_H)) { mut v =>
+        v.row("b", ui.Box { style: st, w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            let color = txt(mut v, if strong { a.look.on_button } else if busy { a.look.muted } else { a.look.text }, FONT_SMALL, UI_MEDIUM)
+            v.text("t", label, color)
+        }
+        if !busy { v.on_click(.UpdateClick) }
+        v.describe(0u8, label)
+    }
 }
 
 /// Dónde empiezan las pestañas mientras la barra lateral se abre o se cierra.

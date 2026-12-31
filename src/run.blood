@@ -42,6 +42,8 @@ pub struct Rig {
     pub hwnd: u64,
     pub bar: Vec<f32>,
     pub quit: bool,
+    /// Volver a abrir Vein después de cerrar.
+    pub restart: bool = false,
 }
 
 priv const READ_BUDGET: u64 = 1_048_576
