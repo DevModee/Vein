@@ -1,0 +1,47 @@
+namespace vein
+
+priv const A: str = "\x1b]133;A\x07"
+priv const B: str = "\x1b]133;B\x07"
+priv const C: str = "\x1b]133;C\x07"
+priv const D: str = "\x1b]133;D;0\x07"
+
+priv fn prompt() -> str { "${A}PS> ${B}" }
+
+test "la salida del último comando va de la marca de inicio al prompt que sigue" {
+    let t = vt.Terminal.new(6, 20)
+    t.feed_str("${prompt()}dir\r\n${C}uno\r\ndos\r\n${D}${prompt()}")
+    assert last_output(mut t, false) == "uno\ndos"
+}
+
+test "cmd no marca el inicio y se toma desde la línea siguiente" {
+    let t = vt.Terminal.new(6, 20)
+    t.feed_str("\x1b]133;D\x07${prompt()}echo hola\r\nhola\r\n\r\n\x1b]133;D\x07${prompt()}")
+    assert last_output(mut t, false) == "hola"
+}
+
+test "lo que ya salió de la pantalla también se copia y una línea larga no se parte" {
+    let t = vt.Terminal.new(3, 10)
+    t.feed_str("${prompt()}x\r\n${C}abcdefghijklmno\r\n1\r\n2\r\n3\r\n4\r\n${D}${prompt()}")
+    assert t.scrollback_len() > 0
+    assert last_output(mut t, false) == "abcdefghijklmno\n1\n2\n3\n4"
+}
+
+test "un comando sin salida no copia la del anterior" {
+    let t = vt.Terminal.new(8, 20)
+    t.feed_str("${prompt()}dir\r\n${C}uno\r\n${D}${prompt()}cd ..\r\n${C}${D}${prompt()}")
+    assert last_output(mut t, false).is_empty()
+}
+
+test "con un comando corriendo se copia lo que lleva impreso" {
+    let t = vt.Terminal.new(6, 20)
+    t.feed_str("${prompt()}npm run dev\r\n${C}listo en :3000\r\n")
+    assert last_output(mut t, true) == "listo en :3000"
+}
+
+test "sin marcas o sin comandos no hay nada que copiar" {
+    let t = vt.Terminal.new(4, 20)
+    t.feed_str("hola\r\n")
+    assert last_output(mut t, false).is_empty()
+    t.feed_str(prompt())
+    assert last_output(mut t, false).is_empty()
+}

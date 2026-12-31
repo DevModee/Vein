@@ -1,0 +1,42 @@
+/// Salida del último comando, ubicada con las marcas de prompt de la shell.
+namespace vein
+
+priv fn before(row: u64, col: u64, end_row: u64, end_col: u64) -> bool { row < end_row || row == end_row && col < end_col }
+
+/// Lo que imprimió el último comando; con `running`, lo que lleva impreso el actual. Vacío si no
+/// hay nada o la shell no marca sus prompts. No toca la selección del usuario.
+pub fn last_output(mut t: vt.Terminal, running: bool) -> str {
+    if t.is_alt_screen() || t.cols() == 0 { return "" }
+    let n = t.prompt_marks_len()
+    // Termina en el prompt que está esperando. Con un comando corriendo, al final de la pantalla.
+    let end_row = t.scrollback_len() + t.rows()
+    let end_col: u64 = 0
+    if !running {
+        let found = false
+        while n > 0 && !found {
+            n -= 1
+            let .Some(m) = t.prompt_mark_at(n) else { continue }
+            if m.phase is .Prompt { end_row = m.abs_row; end_col = m.col; found = true }
+        }
+        if !found { return "" }
+    }
+    while n > 0 {
+        n -= 1
+        let .Some(m) = t.prompt_mark_at(n) else { continue }
+        // PowerShell marca dónde empieza la salida. cmd no, así que ahí es la línea que sigue a lo escrito.
+        let (row, col): (u64, u64) = match m.phase {
+            .Output { exit_code: .None } => if before(m.abs_row, m.col, end_row, end_col) { (m.abs_row, m.col) } else { continue },
+            .Input => (m.abs_row + 1, 0),
+            _ => continue,
+        }
+        if !before(row, col, end_row, end_col) { return "" }
+        let last = if end_col == 0 { vt.AbsPoint.new(end_row - 1, t.cols() - 1) } else { vt.AbsPoint.new(end_row, end_col - 1) }
+        let kept = t.selection()
+        t.set_selection(vt.Selection { anchor: vt.AbsPoint.new(row, col), focus: last, kind: .Char })
+        let text = t.selected_text()
+        t.clear_selection()
+        if kept is .Some(s) { t.set_selection(s) }
+        return text.trim_end().clone()
+    }
+    ""
+}
