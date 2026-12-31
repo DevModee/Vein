@@ -4,9 +4,8 @@ namespace vein
 priv const FRAME_NS: u64 = 8_000_000
 priv const SPIN_NS: u64 = 100_000_000
 priv const SAVE_NS: u64 = 2_000_000_000
-/// Al rato de abrir y después cada tanto se busca una versión nueva.
-priv const FIRST_UPDATE_NS: u64 = 10_000_000_000
-priv const UPDATE_NS: u64 = 14_400_000_000_000
+/// Código con el que una ventana pide volver a abrirse, ya actualizada.
+priv const RESTART: u8 = 75
 priv const EVENTS: u64 = 256
 priv const IME_CAP: u64 = 4096
 /// El driver de AMD deja un hilo girando al 100 % hasta que la ventana presenta unos 128 cuadros.
@@ -137,13 +136,13 @@ priv fn start(args: [str]) -> u8 needs { Sys, Win32, std.sys.FsSys } {
         if args.len() > 0 && args[0] == "--handoff" {
             let kind = Handoff.accept()
             if kind == 0 { return 1 }
-            let result = open_app(home, data, .None, "", can_write, kind)
+            let result = finish(open_app(home, data, .None, "", can_write, kind))
             let _ = Handoff.close()
             return result
         }
     }
     let folder = folder_arg(args)
-    if folder is .Some(_) { return open_app(home, data, folder, "", can_write) }
+    if folder is .Some(_) { return finish(open_app(home, data, folder, "", can_write)) }
     // La primera ventana es dueña de la sesión. Las demás arrancan limpias y no la pisan.
     let session = std.path.join(data, "sesion.json")
     let lock = (try std.sys.Fs.try_lock_path(session)).ok() ?? .None
@@ -151,10 +150,17 @@ priv fn start(args: [str]) -> u8 needs { Sys, Win32, std.sys.FsSys } {
         .Some(l) => {
             let code = open_app(home, data, .None, session, can_write)
             std.sys.Fs.Lock.release(move l)
-            code
+            // Recién con la sesión libre, para que la ventana nueva la tome.
+            finish(code)
         }
-        .None => open_app(home, data, .None, "", can_write),
+        .None => finish(open_app(home, data, .None, "", can_write)),
     }
+}
+
+priv fn finish(code: u8) -> u8 needs { Win32 } {
+    if code != RESTART { return code }
+    if std.os.target() is .Windows { let _ = Win32.relaunch() }
+    0
 }
 
 /// Abre la ventana y la atiende hasta que se cierra. Con `session` vacío no restaura ni guarda.
@@ -179,7 +185,8 @@ priv fn open_app(home: str, data: str, folder: Option<str>, session: str, can_wr
         if (try std.path.parent_in(.Windows, exe)).ok() is .Some(own) {
             let bundled = full_path(.Windows, own, "assets/modules")
             if usable_dir("$bundled\\PSReadLine") { modules = move bundled }
-            updater = (try std.sys.Fs.exists(full_path(.Windows, own, "update.ps1"))).ok() ?? false
+            // Las consolas que entrega Windows duran lo que su programa: no buscan versiones.
+            updater = incoming == 0 && ((try std.sys.Fs.exists(full_path(.Windows, own, "update.ps1"))).ok() ?? false)
         }
     }
     let faces = bind_faces(mut sh, fonts, prefs)
@@ -191,7 +198,7 @@ priv fn open_app(home: str, data: str, folder: Option<str>, session: str, can_wr
     let a = App {
         veins: [], active: 0, panes: [], shells: move shells, commands: [], home: home.clone(), mac, updater,
         prefs: move prefs, look, fonts: [], ui_fonts: [], section: .Appearance, field: .None, capture: .None,
-        win_w: w, win_h: h, focused: true, sidebar: true, filter: .All, agents: [], logos: [], logo_px: 0, closed: [], dirs: [], dirs_for: "", overlay: .None, usage_last: false, glide: Glide {}, blink: BLINK_STEPS, query: "", picked: 0, hits: [],
+        update: Update {}, win_w: w, win_h: h, focused: true, sidebar: true, filter: .All, agents: [], logos: [], logo_px: 0, closed: [], dirs: [], dirs_for: "", overlay: .None, usage_last: false, glide: Glide {}, blink: BLINK_STEPS, query: "", picked: 0, hits: [],
         find: .None, usage: Usage {}, range: 1, today: 0, font, metrics, faces, now: std.sys.Clock.now(),
         toast: "", toast_until: 0, pending: [], dirty: true,
     }
@@ -203,7 +210,7 @@ priv fn open_app(home: str, data: str, folder: Option<str>, session: str, can_wr
         modules, incoming_buf: std.buf.filled<u8>(if incoming > 0 { 65536 } else { 0 }, 0u8),
         sh: move sh, scene: move scene, links: [], rx: std.bytes.Bytes.with_capacity(65536), keys: ui.terminal.InputTracker.new(),
         hooks, data: data.clone(), fonts, applied: move applied, wslenv: (std.sys.Env.var("WSLENV") ?? "").clone(), next_id: 0, px: -1.0, py: -1.0, grab: .None, drag: .None,
-        last_io: 0, ime: .None, title: "", hwnd, bar: [], quit: false,
+        last_io: 0, ime: .None, title: "", hwnd, bar: [], quit: false, restart: false,
     }
     if incoming > 0 {
         adopt_console(mut a, mut r, incoming)
@@ -214,11 +221,12 @@ priv fn open_app(home: str, data: str, folder: Option<str>, session: str, can_wr
     if !can_write { toast(mut a, a.t1("Cannot write to {}: nothing will be saved", data)) }
     else if !prefs_ok { toast(mut a, a.t("settings.json is broken: using the defaults")) }
     loop_until_quit(mut a, mut r, session)
+    let restart = r.restart
     let Rig { sh: win, scene: sc, links, .. } = move r
     for l in move links { let Link { tty, .. } = move l; let _ = tty.kill_and_close() }
     sc.close()
     win.close()
-    0
+    if restart { RESTART } else { 0 }
 }
 
 priv fn clamp(v: f64, lo: f32, hi: f32) -> f32 { std.f32.max(lo, std.f32.min(hi, v.to_f32())) }
@@ -229,18 +237,27 @@ priv fn spinning(a: App) -> bool {
     false
 }
 
-/// Busca versiones nuevas en segundo plano y avisa cuando ya quedó instalada una. `next` es la hora de la próxima vez.
-priv fn sync_update(mut a: App, mut next: u64) needs { Win32 } {
+/// Pasa al estado de la actualización lo que informa Windows y hace lo que pida.
+priv fn sync_update(mut a: App) needs { Win32 } {
     if std.os.target() is .Windows {
-        if next == 0 { next = a.now + FIRST_UPDATE_NS }
-        if Win32.update_state() == 2 {
-            toast(mut a, a.t("Vein was updated. Open it again to use the new version"))
-            a.toast_until = a.now + 8_000_000_000
+        let was = a.update.stage
+        let found = a.update.checked(Win32.check_state(), Win32.check_version(), a.now, a.prefs.auto_update)
+        announce(mut a, found)
+        let done = a.update.installed(Win32.update_state(), a.now)
+        announce(mut a, done)
+        if a.update.asked || a.prefs.auto_update && a.update.due(a.now) { let _ = Win32.check_start() }
+        if a.update.take_install(a.now) && Win32.update_start() != 1 && Win32.update_state() == 0 {
+            let failed = a.update.installed(3, a.now)
+            announce(mut a, failed)
         }
-        if a.now < next { return }
-        next = a.now + UPDATE_NS
-        if a.prefs.auto_update { let _ = Win32.update_start() }
+        if a.update.stage != was { a.dirty = true }
     }
+}
+
+priv fn announce(mut a: App, key: Option<str>) {
+    let .Some(k) = key else { return }
+    toast(mut a, a.t1(k, version_name(a.update.version)))
+    a.toast_until = a.now + 6_000_000_000
 }
 
 priv fn loop_until_quit(mut a: App, mut r: Rig, session: str) needs { Sys, Win32 } {
@@ -253,7 +270,6 @@ priv fn loop_until_quit(mut a: App, mut r: Rig, session: str) needs { Sys, Win32
     let shown = false
     let frames: u64 = 0
     let pulses: str = ""
-    let next_update: u64 = 0
     let evs = std.buf.filled<ui.engine.HostEvent>(EVENTS, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0i32, b: 0i32, t_ns: 0u64 })
     while r.sh.is_open() && !r.quit {
         a.now = std.sys.Clock.now()
@@ -267,7 +283,7 @@ priv fn loop_until_quit(mut a: App, mut r: Rig, session: str) needs { Sys, Win32
             if acts.len() > 0 { apply(mut a, mut r, id, move acts) }
         }
         list_dirs(mut a)
-        if a.updater { sync_update(mut a, mut next_update) }
+        if a.updater { sync_update(mut a) }
         if a.overlay is .Usage { a.usage_last = true } else if a.overlay is .Settings { a.usage_last = false }
         if a.gliding() { a.dirty = true } else if a.glide.at > 0 { a.glide = Glide {}; a.dirty = true }
         if a.overlay is .Usage { reading = read_usage(mut a, index, reading) } else { reading = false }
