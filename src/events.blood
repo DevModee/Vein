@@ -506,6 +506,12 @@ priv fn update_click(mut a: App, mut r: Rig) needs { Sys } {
     else if a.update.stage is .Available | .Failed { a.update.install = true }
 }
 
+priv fn check_updates(mut a: App, mut r: Rig) needs { Sys } {
+    if a.update.stage is .Ready { ask_restart(mut a, mut r); return }
+    a.update.asked = true
+    toast(mut a, a.t("Checking for updates…"))
+}
+
 /// Abre una vena con un agente. El comando se escribe cuando la shell está lista.
 priv fn launch(mut a: App, mut r: Rig, k: Kind) needs { Sys } {
     run(mut a, mut r, .NewVein)
@@ -625,6 +631,7 @@ pub fn run(mut a: App, mut r: Rig, act: Action) needs { Sys } {
             relayout(mut a, mut r)
         }
         .Settings => open_settings(mut a, mut r),
+        .CheckUpdates => check_updates(mut a, mut r),
         .ZoomIn => step_opt(mut a, mut r, .FontSize, 1),
         .ZoomOut => step_opt(mut a, mut r, .FontSize, -1),
         .ZoomReset => { a.prefs.font_size = Prefs {}.font_size; save_prefs(mut a, mut r) },

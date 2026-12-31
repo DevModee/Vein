@@ -64,3 +64,10 @@ test "cambiar un atajo se lo saca a quien lo tenía" {
 test "todo comando tiene su traducción" {
     for c in catalog([], false, []) { assert translate("es", c.title) != c.title }
 }
+
+test "buscar actualizaciones solo aparece en una copia que puede actualizarse" {
+    for c in catalog([.PowerShell], false, []) { assert !(c.action is .CheckUpdates) }
+    let found = false
+    for c in catalog([.PowerShell], false, [], true) { if c.action is .CheckUpdates { found = true } }
+    assert found
+}

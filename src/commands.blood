@@ -28,6 +28,7 @@ pub enum Action {
     Palette,
     Usage,
     Settings,
+    CheckUpdates,
     ZoomIn,
     ZoomOut,
     ZoomReset,
@@ -51,7 +52,7 @@ pub fn Action.id(a: Action) -> str {
 }
 
 /// Comandos fijos, en el orden en que los muestra la paleta sin texto: título, atajo y atajo en macOS.
-priv const CATALOG: [(Action, str, str, str); 30] = [
+priv const CATALOG: [(Action, str, str, str); 31] = [
     (.NewVein, "New vein", "Ctrl+Shift+T", "⌘T"),
     (.OpenIn, "New vein in a folder", "Ctrl+Shift+O", "⌘O"),
     (.Closed, "Reopen a closed vein", "Ctrl+Shift+H", "⇧⌘H"),
@@ -59,6 +60,7 @@ priv const CATALOG: [(Action, str, str, str); 30] = [
     (.SplitDown, "Split down", "Alt+Shift+-", "⇧⌘D"),
     (.Find, "Find in the terminal", "Ctrl+Shift+F", "⌘F"),
     (.Settings, "Settings", "Ctrl+,", "⌘,"),
+    (.CheckUpdates, "Check for updates", "", ""),
     (.Usage, "Agent usage", "Ctrl+Shift+U", "⌘U"),
     (.Sidebar, "Show or hide the sidebar", "Ctrl+Shift+B", "⌘B"),
     (.RenameVein, "Rename vein", "Ctrl+Shift+R", "⇧⌘R"),
@@ -85,9 +87,11 @@ priv const CATALOG: [(Action, str, str, str); 30] = [
 ]
 
 /// Los comandos con sus atajos de fábrica y los que se cambiaron a mano. El de cada shell va después del primero.
-pub fn catalog(shells: [Shell], mac: bool, custom: [Bind]) -> Vec<Command> {
+pub fn catalog(shells: [Shell], mac: bool, custom: [Bind], updates: bool = false) -> Vec<Command> {
     let out: Vec<Command> = []
     for (action, title, win_keys, mac_keys) in CATALOG {
+        // Solo una copia instalada en Windows se actualiza sola.
+        if action is .CheckUpdates && !updates { continue }
         out.push(Command { action, title: title.clone(), keys: if mac { mac_keys.clone() } else { win_keys.clone() } })
         if action is .NewVein { for s in shells { out.push(Command { action: .NewVeinIn(s), title: "New vein with {}", keys: "" }) } }
     }
@@ -101,7 +105,7 @@ pub fn catalog(shells: [Shell], mac: bool, custom: [Bind]) -> Vec<Command> {
 pub fn App.load_commands(mut a: App) {
     let kinds: Vec<Shell> = []
     for s in a.shells { kinds.push(s.shell) }
-    let list = catalog(kinds.view_of(), a.mac, a.prefs.shortcuts.view_of())
+    let list = catalog(kinds.view_of(), a.mac, a.prefs.shortcuts.view_of(), a.updater)
     for i in 0..list.len() {
         list[i].title = if list[i].action is .NewVeinIn(s) { a.t1(list[i].title, s.label()) } else { a.t(list[i].title) }
     }
