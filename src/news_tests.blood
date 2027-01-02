@@ -18,8 +18,8 @@ test "las novedades salen una vez al actualizar y nunca en una instalación nuev
 
 test "cada versión trae novedades y fuera de Windows no se ofrecen los paneles" {
     for n in 0..RELEASES.len { assert !release_items(n, true).is_empty() }
-    assert release_items(0, true).len() == release_items(0, false).len() + 1
-    for (title, _, _) in release_items(0, false) { assert !title.contains("Agent teams") }
+    assert release_items(1, true).len() == release_items(1, false).len() + 1
+    for (title, _, _) in release_items(1, false) { assert !title.contains("Agent teams") }
 }
 
 test "la capa de bienvenida tapa todo al empezar y nada al terminar" {
