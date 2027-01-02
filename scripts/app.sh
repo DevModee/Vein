@@ -29,6 +29,7 @@ cat > "$app/Contents/Info.plist" <<P
     <key>CFBundleShortVersionString</key><string>$version</string>
     <key>LSMinimumSystemVersion</key><string>15.0</string>
     <key>NSHighResolutionCapable</key><true/>
+    <key>NSLocalNetworkUsageDescription</key><string>Vein connects to the servers and equipment you choose on your network.</string>
 </dict></plist>
 P
 # Not notarized: this signature only lets Apple Silicon run it.
