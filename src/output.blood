@@ -3,10 +3,14 @@ namespace vein
 
 priv fn before(row: u64, col: u64, end_row: u64, end_col: u64) -> bool { row < end_row || row == end_row && col < end_col }
 
-/// Lo que imprimió el último comando; con `running`, lo que lleva impreso el actual. Vacío si no
-/// hay nada o la shell no marca sus prompts. No toca la selección del usuario.
-pub fn last_output(mut t: vt.Terminal, running: bool) -> str {
-    if t.is_alt_screen() || t.cols() == 0 { return "" }
+/// Filas absolutas que ocupa la salida, desde (`row`, `col`) hasta antes de (`end_row`, `end_col`).
+@derive(Copy, Eq, Show)
+pub struct OutputSpan { pub row: u64, pub col: u64, pub end_row: u64, pub end_col: u64 }
+
+/// Dónde está lo que imprimió el último comando; con `running`, lo que lleva impreso el actual.
+/// `.None` si no hay nada o la shell no marca sus prompts.
+pub fn output_span(t: vt.Terminal, running: bool) -> Option<OutputSpan> {
+    if t.is_alt_screen() || t.cols() == 0 { return .None }
     let n = t.prompt_marks_len()
     // Termina en el prompt que está esperando. Con un comando corriendo, al final de la pantalla.
     let end_row = t.scrollback_len() + t.rows()
@@ -18,7 +22,7 @@ pub fn last_output(mut t: vt.Terminal, running: bool) -> str {
             let .Some(m) = t.prompt_mark_at(n) else { continue }
             if m.phase is .Prompt { end_row = m.abs_row; end_col = m.col; found = true }
         }
-        if !found { return "" }
+        if !found { return .None }
     }
     while n > 0 {
         n -= 1
@@ -29,14 +33,42 @@ pub fn last_output(mut t: vt.Terminal, running: bool) -> str {
             .Input => (m.abs_row + 1, 0),
             _ => continue,
         }
-        if !before(row, col, end_row, end_col) { return "" }
-        let last = if end_col == 0 { vt.AbsPoint.new(end_row - 1, t.cols() - 1) } else { vt.AbsPoint.new(end_row, end_col - 1) }
-        let kept = t.selection()
-        t.set_selection(vt.Selection { anchor: vt.AbsPoint.new(row, col), focus: last, kind: .Char })
-        let text = t.selected_text()
-        t.clear_selection()
-        if kept is .Some(s) { t.set_selection(s) }
-        return text.trim_end().clone()
+        if !before(row, col, end_row, end_col) { return .None }
+        return .Some(OutputSpan { row, col, end_row, end_col })
+    }
+    .None
+}
+
+/// Lo que se escribió para lanzar la salida que empieza en `before_row`.
+pub fn command_before(t: vt.Terminal, before_row: u64) -> str {
+    let n = t.prompt_marks_len()
+    let sb = t.scrollback_len()
+    while n > 0 {
+        n -= 1
+        let .Some(m) = t.prompt_mark_at(n) else { continue }
+        if !(m.phase is .Input) || m.abs_row > before_row || m.abs_row >= sb + t.rows() { continue }
+        let row: str = if m.abs_row < sb { t.scrollback_row_text(m.abs_row) } else { t.row_text(m.abs_row - sb) }
+        let out: str = ""
+        let col: u64 = 0
+        for c in row.chars() {
+            if col >= m.col { out.push(std.text.from_scalar(c)) }
+            col += 1
+        }
+        if out.trim().is_empty() { continue }
+        return out.trim().clone()
     }
     ""
+}
+
+/// Lo que imprimió el último comando; con `running`, lo que lleva impreso el actual. Vacío si no
+/// hay nada o la shell no marca sus prompts. No toca la selección del usuario.
+pub fn last_output(mut t: vt.Terminal, running: bool) -> str {
+    let .Some(s) = output_span(t, running) else { return "" }
+    let last = if s.end_col == 0 { vt.AbsPoint.new(s.end_row - 1, t.cols() - 1) } else { vt.AbsPoint.new(s.end_row, s.end_col - 1) }
+    let kept = t.selection()
+    t.set_selection(vt.Selection { anchor: vt.AbsPoint.new(s.row, s.col), focus: last, kind: .Char })
+    let text = t.selected_text()
+    t.clear_selection()
+    if kept is .Some(k) { t.set_selection(k) }
+    text.trim_end().clone()
 }
