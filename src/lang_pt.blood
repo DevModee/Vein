@@ -1,7 +1,7 @@
 /// Portugués de Brasil. La clave es el texto en inglés, tal como está en el código.
 namespace vein
 
-pub const PORTUGUESE: [(str, str); 691] = [
+pub const PORTUGUESE: [(str, str); 695] = [
     ("Accent", "Destaque"),
     ("All", "Todas"),
     ("Animations", "Animações"),
@@ -693,4 +693,8 @@ pub const PORTUGUESE: [(str, str); 691] = [
     ("Lists Vein in the Windows terminal picker.", "Mostra o Vein no seletor de terminal do Windows."),
     ("Steadier folder changes", "Troca de pasta mais estável"),
     ("PowerShell no longer flickers when you change folders.", "O PowerShell não pisca mais ao mudar de pasta."),
+    ("The veins keep beating", "As veias continuam pulsando"),
+    ("Behind the version number, while this window has focus.", "Atrás do número da versão, enquanto a janela está em foco."),
+    ("Both sides of the drawing", "Os dois lados do desenho"),
+    ("Neither side is left empty anymore.", "Nenhum lado fica mais vazio."),
 ]

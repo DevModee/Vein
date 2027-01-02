@@ -1,7 +1,7 @@
 /// Alemán. La clave es el texto en inglés, tal como está en el código.
 namespace vein
 
-pub const GERMAN: [(str, str); 691] = [
+pub const GERMAN: [(str, str); 695] = [
     ("Accent", "Akzent"),
     ("All", "Alle"),
     ("Animations", "Animationen"),
@@ -693,4 +693,8 @@ pub const GERMAN: [(str, str); 691] = [
     ("Lists Vein in the Windows terminal picker.", "Zeigt Vein in der Terminalauswahl von Windows."),
     ("Steadier folder changes", "Ruhigerer Ordnerwechsel"),
     ("PowerShell no longer flickers when you change folders.", "PowerShell flackert beim Ordnerwechsel nicht mehr."),
+    ("The veins keep beating", "Die Adern schlagen weiter"),
+    ("Behind the version number, while this window has focus.", "Hinter der Versionsnummer, solange das Fenster den Fokus hat."),
+    ("Both sides of the drawing", "Beide Seiten der Zeichnung"),
+    ("Neither side is left empty anymore.", "Keine Seite bleibt mehr leer."),
 ]
