@@ -1,6 +1,6 @@
 # Vein
 
-A native terminal written in [Blood](https://blood-lang.org). Tabs are called veins and are grouped by project, panes split, your session comes back when you open it, and a local view shows how much you use Claude Code and Codex. No Electron, no account, no telemetry.
+A native terminal written in [Blood](https://blood-lang.org). Tabs are called veins and are grouped by project, panes split, your session comes back when you open it, a local view shows how much you use Claude Code and Codex, and you can save SSH sessions and move files over SFTP. No Electron, no account, no telemetry.
 
 ![Vein with two panes, a git log and a diff](docs/vein.png)
 
@@ -37,16 +37,49 @@ GNOME on Wayland does not give Vein a title bar, so the window has no close butt
 
 Vein is developed and tried by hand on Windows 11. The macOS and Linux builds are only compiled, tested and opened by [GitHub Actions](.github/workflows/build.yml), so please open an issue if something breaks there.
 
+## SSH sessions and files
+
+Press `Ctrl+Shift+N`, or `⌘N` on macOS, and write `user@host` or `user@host:port`. Save the sessions you use and they stay in the sidebar. Vein runs the `ssh` of your system, so your keys, `known_hosts` and `~/.ssh/config` work as usual. A saved password goes to the Windows Credential Manager, the macOS Keychain or the Linux secret service, never into Vein's files. SecureCRT sessions can be imported from the command palette.
+
+`Ctrl+Shift+S`, or `⇧⌘U`, opens two panels, this computer and the server, to copy, rename, delete, change permissions and keep two folders in sync over SFTP. You can drag files between them.
+
+While you are in an SSH session, the top bar shows the server's CPU and memory, red from 90%. Vein reads them from `/proc` over a second connection, with your key or the saved password, so it only works with Linux servers. If that connection cannot log in on its own, nothing is shown. You can turn it off in Settings under Behavior.
+
+These also live in the command palette:
+
+- Write in every pane of a vein, or in every open SSH session, at once. On Windows Vein cannot tell whether a remote session has logged in, so check that none is asking for a password first.
+- Record a session to a text file.
+- Save commands as buttons in a bar at the bottom, and a command window for longer ones.
+- Copy a theme and change its colors to make your own.
+
+FTP, Telnet, serial ports and scripts run on macOS and Linux only. Saved sessions, SFTP and these commands are new and have had little use against real servers, so please open an issue if something breaks.
+
+## Knowing which vein needs you
+
+Each vein in the sidebar has a pulse. It is slow while its program works and fast and bright when it is waiting for your answer. After three minutes of waiting it stops moving and stays lit. `Ctrl+Shift+J`, or `⇧⌘J`, jumps to the next vein that needs you. Turning animations off leaves the pulses still.
+
+## What's new
+
+The first time a new version opens, Vein shows what it brought, and each item takes you to try it. It is also in the command palette as "What's new", with the last releases.
+
+## Share a command as an image
+
+`Ctrl+Shift+I`, or `⌥⌘I`, makes an image of the last command and its output. Vein hides what looks like keys, tokens, passwords, email and IP addresses and the path of your home folder, and shows you the result first. Check it before posting: it can miss things, such as your user name printed on its own. "Copy image" puts it on the clipboard and saves a copy in `Pictures/Vein`.
+
+## Claude Code agent teams in panes
+
+On Windows, turn on "Agent teams in panes" in Settings under Behavior, then open a new vein. Vein answers the `tmux` commands that Claude Code uses, so each teammate gets its own pane with its name and color, and the lead stays on the left. It needs Git for Windows. Agent teams are an experimental feature of Claude Code, and this has not had much use yet. `bridge/bridge.log` in the data folder records which commands arrived, without their text.
+
 ## Settings
 
 `Ctrl+,` opens them, or `⌘,` on macOS. Changes apply right away.
 
 ![The appearance settings](docs/settings.png)
 
-- **Appearance**: 11 themes, English or Spanish, interface size and font, rounded corners, sidebar width, animations.
+- **Appearance**: 11 themes and your own, English, Spanish, Portuguese, French or German, interface size and font, rounded corners, sidebar width, animations.
 - **Colors**: accent, background, text, cursor, selection and the 16 terminal colors.
 - **Terminal**: font, text size, line height, ligatures, margin, cursor, lines to remember, shell and starting folder.
-- **Behavior**: what to restore, when to ask first, how to copy and paste.
+- **Behavior**: what to restore, when to ask first, how to copy and paste, where recordings go.
 - **Shortcuts**: click one and press the new keys.
 
 Everything is kept in `settings.json`, in the data folder.
@@ -66,12 +99,16 @@ Everything is kept in `settings.json`, in the data folder.
 | Split right, down | Alt+Shift++, Alt+Shift+- | ⌘D, ⇧⌘D |
 | Move between panes | Alt+arrows | ⌥⌘+arrows |
 | Command palette | Ctrl+Shift+P | ⇧⌘P |
+| Connect over SSH | Ctrl+Shift+N | ⌘N |
+| File transfer | Ctrl+Shift+S | ⇧⌘U |
 | Find | Ctrl+Shift+F | ⌘F |
 | Agent usage | Ctrl+Shift+U | ⌘U |
 | Show or hide the sidebar | Ctrl+Shift+B | ⌘B |
 | Clear | Ctrl+Shift+K | ⌘K |
 | Copy, paste | Ctrl+C with a selection, Ctrl+V | ⌘C, ⌘V |
 | Copy the last command output | Ctrl+Shift+X | ⇧⌘C |
+| Share the last command as an image | Ctrl+Shift+I | ⌥⌘I |
+| Next vein that needs you | Ctrl+Shift+J | ⇧⌘J |
 | Previous, next command | Ctrl+Shift+↑, Ctrl+Shift+↓ | ⌘↑, ⌘↓ |
 
 Restored veins start their shells the first time you open them.
@@ -84,7 +121,7 @@ You can turn this off in Settings under Behavior. The change applies to new pane
 
 ## Your data
 
-The session stores folders, names and splits, never output or commands. The usage view counts tokens from the logs Claude Code and Codex already keep on your computer. Vein sends none of it anywhere.
+The session stores folders, names, splits and the address of open SSH sessions, never output or commands. Saved sessions and buttons are in `hosts.json` and `buttons.json`. A recording holds everything the terminal showed, so treat it as private. The usage view counts tokens from the logs Claude Code and Codex already keep on your computer. Vein sends none of it anywhere.
 
 On Windows, copies installed with Install.cmd check GitHub for the latest stable release when they open and every four hours. Vein checks the download against both GitHub's SHA-256 digest and `SHA256SUMS.txt`, then checks the executable version. Open panes keep running. A button in the top bar restarts Vein into the new version, and asks first if something is still working. Otherwise the new version starts the next time you open Vein. Turn off "Update automatically" in Settings under Behavior to stop the automatic requests. "Check for updates" in the command palette still works. The last check is recorded in `update.log` in the data folder. On macOS and Linux, updates are manual.
 
@@ -104,7 +141,7 @@ You need Blood 0.0.28. On Windows it also needs LLVM and the Visual Studio C++ t
 
 When installing from source, `Install.cmd` downloads PSReadLine from PowerShell Gallery, Microsoft's console host from NuGet and its COM proxy from the Windows Terminal release on GitHub. Versions and checksums are pinned in `scripts/psreadline.ps1` and `scripts/conpty.ps1`. The Windows packages include these components and their licenses. The Windows packaging step runs `scripts/msix.ps1` with MakeAppx from the Windows SDK.
 
-On macOS and Linux, `scripts/install.sh` compiles and installs. Linux also needs Clang 19, wgpu-native and the desktop libraries listed in the workflow.
+On macOS and Linux, `scripts/install.sh` compiles and installs. Linux also needs Clang 19, wgpu-native, libcurl and the desktop libraries listed in the workflow.
 
 To test an installed default on Windows 11, run `python scripts/test-handoff.py`. It opens two temporary consoles, verifies that they have independent Vein windows and checks their exit codes. It leaves the default setting unchanged.
 
@@ -116,7 +153,9 @@ Before sending a change:
 
 ## Fonts, logos and console host
 
-The terminal uses [Maple Mono](https://github.com/subframe7536/maple-font). The interface uses Vein Sans, a version of [Google Sans Flex](https://github.com/googlefonts/googlesans-flex) with rounded ends made by `scripts/fonts.py`. Both are under OFL 1.1 and come in `assets/fonts` with their licenses.
+The SSH, file transfer, recording, button and language features come from [BloodyTerm](https://github.com/mchinchilla/BloodyTerm) (MIT), a fork of Vein.
+
+The terminal uses [Maple Mono](https://github.com/subframe7536/maple-font), with the classic shapes of `@ $ % &` set by `scripts/mono.py`. The interface uses Vein Sans, a version of [Google Sans Flex](https://github.com/googlefonts/googlesans-flex) with rounded ends made by `scripts/fonts.py`. Both are under OFL 1.1 and come in `assets/fonts` with their licenses.
 
 The Claude, OpenAI, Gemini and opencode logos come from [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT). Each brand belongs to its owner.
 
