@@ -1,0 +1,28 @@
+namespace vein
+
+priv fn shared(text: str) -> Vec<str> {
+    let t = vt.Terminal.new(12, 60)
+    t.feed(std.bytes.of_str(text).view_of())
+    let out: Vec<str> = []
+    if share_lines(mut t, true, "C:\\Users\\ana", Prefs {}.preset()) is .Some((command, rows)) {
+        out.push(command.clone())
+        for l in rows {
+            let line: str = ""
+            for x in l.spans { line.push(x.text) }
+            out.push(line)
+        }
+    }
+    out
+}
+
+test "la tarjeta lleva el comando y su salida, con lo secreto tapado" {
+    let got = shared("\x1b]133;A\x07$$ \x1b]133;B\x07cargo test\r\n\x1b]133;C\x07test \x1b[32mok\x1b[0m añó\r\ntoken ghp_abcdefghij1234567890\r\n")
+    assert got.len() == 3
+    assert got[0] == "cargo test" && got[1] == "test ok añó" && got[2] == "token ••••"
+}
+
+test "la carpeta personal no dice el nombre y una remota no dice nada" {
+    assert shot_folder("C:\\Users\\ana", "C:\\Users\\ana", false) == "~"
+    assert shot_folder("/home/ana/api", "/home/ana", false) == "api"
+    assert shot_folder("/home/ana", "/home/ana", true).is_empty()
+}

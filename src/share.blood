@@ -1,0 +1,286 @@
+/// Compartir el último comando como imagen: junta lo que se ve, tapa los secretos, dibuja una
+/// tarjeta en una ventana que no se muestra y la guarda como PNG.
+namespace vein
+
+priv const MAX_LINES: u64 = 40
+priv const MAX_COLS: u64 = 104
+priv const MIN_COLS: u64 = 56
+priv const SIZE: f32 = 14.0
+priv const LINE: f32 = 20.0
+priv const EDGE: f32 = 30.0
+priv const PAD: f32 = 22.0
+priv const HEAD: f32 = 26.0
+priv const FOOT: f32 = 30.0
+priv const LINK: str = "github.com/DevModee/Vein"
+
+/// Un tramo de una línea con un solo color.
+@derive(Eq, Show)
+pub struct Span { pub text: str, pub color: u32 }
+
+pub struct ShareLine { pub spans: Vec<Span> }
+
+pub struct ShareCard {
+    pub command: str,
+    pub lines: Vec<ShareLine>,
+    /// Carpeta, sin su camino.
+    pub folder: str,
+    pub took: str,
+    /// Código de salida distinto de cero.
+    pub failed: bool,
+    pub look: Preset,
+    pub face: u8,
+    pub bold: u8,
+    pub cell: f32 = 8.4,
+    pub cols: u64 = MIN_COLS,
+}
+
+/// La imagen ya armada, esperando que la persona decida.
+pub struct Shot {
+    pub png: Vec<u8>,
+    pub image: ui.ImageId,
+    pub w: u64,
+    pub h: u64,
+}
+
+priv fn ansi_color(look: Preset, t: vt.Terminal, c: vt.Color, plain: u32) -> u32 {
+    match c {
+        .Default => plain,
+        .Indexed(i) => {
+            if i < 16 { return look.ansi[i.to_u64()] }
+            let x = t.palette_color(.Palette(i))
+            (x.r.to_u32() << 16) | (x.g.to_u32() << 8) | x.b.to_u32()
+        }
+        .Rgb { r, g, b } => (r.to_u32() << 16) | (g.to_u32() << 8) | b.to_u32(),
+    }
+}
+
+/// Los tramos de una fila que sigue en pantalla, con sus colores.
+priv fn live_spans(t: vt.Terminal, row: u64, from: u64, look: Preset) -> Vec<Span> {
+    let out: Vec<Span> = []
+    let run: str = ""
+    let color = look.fg
+    for col in from..t.cols() {
+        let cell = t.cell(row, col)
+        if cell.width() is .WideTail { continue }
+        let style = t.style_at(row, col)
+        let fg = ansi_color(look, t, style.fg(), look.fg)
+        if fg != color && !run.is_empty() { out.push(Span { text: run.clone(), color }); run.clear() }
+        color = fg
+        // Las letras sueltas van en la celda; solo los grupos (acentos combinados, emoji) van aparte.
+        let cp = cell.codepoint()
+        if cp != 0 { run.push(std.text.from_scalar(cp)) }
+        else {
+            let g = t.grapheme_at(row, col)
+            run.push(if g.is_empty() { " " } else { g })
+        }
+    }
+    if !run.is_empty() { out.push(Span { text: move run, color }) }
+    out
+}
+
+priv fn plain_of(spans: [Span]) -> str {
+    let out: str = ""
+    for s in spans { out.push(s.text) }
+    out
+}
+
+/// Corta a `n` letras.
+pub fn head_chars(s: str, n: u64) -> str {
+    let out: str = ""
+    let k: u64 = 0
+    for c in s.chars() {
+        if k == n { break }
+        out.push(std.text.from_scalar(c))
+        k += 1
+    }
+    out
+}
+
+priv fn count_chars(s: str) -> u64 {
+    let n: u64 = 0
+    for _ in s.chars() { n += 1 }
+    n
+}
+
+/// Tapa los secretos sin perder los colores de los tramos que no cambian.
+pub fn safe_spans(spans: [Span], home: str, plain: u32, mut key: bool) -> Vec<Span> {
+    let raw: str = plain_of(spans).trim_end().clone()
+    let clean = redact(raw, home, mut key)
+    // Con algo tapado la línea va de un color: los tramos ya no coinciden.
+    if clean != raw { return [Span { text: head_chars(clean, MAX_COLS), color: plain }] }
+    let out: Vec<Span> = []
+    let left = std.num.min(MAX_COLS, count_chars(raw))
+    for s in spans {
+        if left == 0 { break }
+        let text = head_chars(s.text, left)
+        left -= count_chars(text)
+        out.push(Span { text, color: s.color })
+    }
+    out
+}
+
+/// Las filas del último comando de `t`. `.None` si no hay comando ni salida que mostrar.
+pub fn share_lines(mut t: vt.Terminal, running: bool, home: str, look: Preset) -> Option<(str, Vec<ShareLine>)> {
+    let .Some(span) = output_span(t, running) else { return .None }
+    let sb = t.scrollback_len()
+    let rows: Vec<ShareLine> = []
+    let key = false
+    let last = if span.end_col == 0 { span.end_row } else { span.end_row + 1 }
+    // Solo hacen falta las últimas.
+    let from = if last > span.row + MAX_LINES { last - MAX_LINES } else { span.row }
+    let line = redact(command_before(t, span.row), home, mut key)
+    for abs in from..last {
+        if abs >= sb + t.rows() { break }
+        let col = if abs == span.row { span.col } else { 0 }
+        let spans: Vec<Span> = if abs >= sb { live_spans(t, abs - sb, col, look) }
+            else { [Span { text: t.scrollback_row_text(abs).trim_end().clone(), color: look.fg }] }
+        rows.push(ShareLine { spans: safe_spans(spans.view_of(), home, look.fg, mut key) })
+    }
+    while rows.len() > 0 && plain_of(rows[rows.len() - 1].spans.view_of()).trim().is_empty() { let _ = try rows.pop() }
+    if rows.is_empty() && line.is_empty() { return .None }
+    if from > span.row && rows.len() > 0 { rows[0] = ShareLine { spans: [Span { text: "…", color: look.ansi[8] }] } }
+    .Some((head_chars(line, MAX_COLS - 2), move rows))
+}
+
+priv fn ShareCard.widest(c: ShareCard) -> u64 {
+    let n = count_chars(c.command) + 2
+    for l in c.lines { n = std.num.max(n, count_chars(plain_of(l.spans.view_of()))) }
+    std.num.clamp(n, MIN_COLS, MAX_COLS)
+}
+
+/// Ancho y alto de la tarjeta en puntos.
+pub fn ShareCard.size(c: ShareCard) -> (f32, f32) {
+    let w = std.f32.ceil(c.cols.to_f32() * c.cell) + 2.0 * (EDGE + PAD)
+    let h = EDGE + 2.0 * PAD + HEAD + 12.0 + LINE * (c.lines.len() + 1).to_f32() + FOOT + EDGE * 0.5
+    (w, std.f32.ceil(h))
+}
+
+priv fn card_text(mut v: ui.View<Msg>, color: u32, size: f32, face: u8) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(ink(color)), font: ui.Font.sized(size, face) })
+}
+
+priv fn draw_spans(c: ShareCard, mut v: ui.View<Msg>, spans: [Span]) {
+    for j in 0..spans.len {
+        let s = spans[j].clone()
+        let w = count_chars(s.text).to_f32() * c.cell
+        let st = card_text(mut v, s.color, SIZE, c.face)
+        v.col_ix(j, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: LINE } }) { mut v => v.text("t", s.text, st) }
+    }
+}
+
+priv fn draw_share(c: ShareCard, mut v: ui.View<Msg>) {
+    // El fondo de afuera lleva un poco del acento, así la tarjeta se separa en cualquier red.
+    let back = v.style(ui.Style { bg: .Some(ink(mix(c.look.bg, c.look.accent, 0.22))) })
+    v.col("back", ui.Box { style: back, w: .Fill, h: .Fill, pad: ui.Insets { left: EDGE, top: EDGE, right: EDGE, bottom: 0.0 } }) { mut v =>
+        let win = v.style(ui.Style { bg: .Some(ink(c.look.bg)), radius: 14.0 })
+        v.col("win", ui.Box { style: win, w: .Fill, h: .Hug, pad: ui.Insets.all(PAD) }) { mut v =>
+            v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: HEAD }, align: .Center, gap: 8.0 }) { mut v =>
+                v.canvas("mark", ui.Size { w: 16.0, h: 14.0 }) { mut k, _ =>
+                    let left = ui.canvas.StrokeStyle { width: 2.6, ink: ink(c.look.fg) }
+                    let right = ui.canvas.StrokeStyle { width: 2.6, ink: ink(c.look.accent) }
+                    k.line(ui.canvas.Pt.new(2.0, 2.0), ui.canvas.Pt.new(8.0, 12.0), left)
+                    k.line(ui.canvas.Pt.new(8.0, 12.0), ui.canvas.Pt.new(14.0, 2.0), right)
+                }
+                let name = card_text(mut v, c.look.fg, 13.0, UI_MEDIUM)
+                v.text("name", "vein", name)
+                v.space()
+                let dim = card_text(mut v, c.look.ansi[8], 12.0, UI_REGULAR)
+                v.text("dir", c.folder, dim)
+                v.text("took", c.took, dim)
+                if c.failed {
+                    let dot = v.style(ui.Style { bg: .Some(ink(c.look.ansi[1])), radius: 4.0 })
+                    v.rect("dot", ui.Box { style: dot, w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 } })
+                }
+            }
+            v.spacer("gap", .Fill, .Fixed { pt: 12.0 })
+            v.row("cmd", ui.Box { w: .Fill, h: .Fixed { pt: LINE } }) { mut v =>
+                let sign = card_text(mut v, c.look.accent, SIZE, c.bold)
+                v.col("sign", ui.Box { w: .Fixed { pt: 2.0 * c.cell }, h: .Fixed { pt: LINE } }) { mut v => v.text("t", "❯", sign) }
+                let cmd = card_text(mut v, c.look.fg, SIZE, c.bold)
+                v.text("t", c.command, cmd)
+            }
+            for i in 0..c.lines.len() {
+                v.row_at("l", i, ui.Box { w: .Fill, h: .Fixed { pt: LINE } }) { mut v => draw_spans(c, mut v, c.lines[i].spans.view_of()) }
+            }
+        }
+        v.row("foot", ui.Box { w: .Fill, h: .Fixed { pt: FOOT + EDGE * 0.5 }, align: .Center, justify: .Center }) { mut v =>
+            let st = card_text(mut v, mix(c.look.fg, c.look.bg, 0.35), 12.0, UI_REGULAR)
+            v.text("t", LINK, st)
+        }
+    }
+}
+
+/// Los bytes de un PPM, la forma más simple de darle los píxeles al codificador.
+priv fn ppm_of(bgra: [u8], w: u64, h: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let head: str = "P6\n$w $h\n255\n"
+    for i in 0..head.len() { out.push(head.byte(i)) }
+    for i in 0..w * h {
+        out.push(bgra[i * 4 + 2])
+        out.push(bgra[i * 4 + 1])
+        out.push(bgra[i * 4])
+    }
+    out
+}
+
+pub struct Pixels { pub w: u64, pub h: u64, pub rgba: Vec<u8> }
+
+/// Dibuja la tarjeta al doble de tamaño. Devuelve el PNG y los píxeles para la vista previa.
+pub fn render_share(mut card: ShareCard, fonts: str, prefs: Prefs) -> Option<(Vec<u8>, Pixels)> needs { ui.WindowHost } {
+    let first = ui.Window.open(64.0, 64.0, "share", .Dark, .Headless {})
+    if !first.is_open() { return .None }
+    let faces = bind_faces(mut first, fonts, prefs)
+    let sample = first.measure_text("MMMMMMMMMM", SIZE, faces.mono, "")
+    if std.f32.is_finite(sample) && sample > 10.0 { card.cell = sample / 10.0 }
+    first.close()
+    card.face = faces.mono
+    card.bold = faces.bold
+    card.cols = card.widest()
+    let (w, h) = card.size()
+    let sh = ui.Window.open(w, h, "share", .Dark, .Headless {})
+    if !sh.is_open() { return .None }
+    let _ = bind_faces(mut sh, fonts, prefs)
+    let scene = ui.Scene.open<Msg>(1024, w, h)
+    scene.prefer(.Full)
+    // Algunas letras entran al atlas recién en el segundo cuadro.
+    for _ in 0..2 {
+        scene.invalidate()
+        let kind = scene.step_host_with(card, mut sh, draw_share)
+        let _ = sh.present(mut scene, kind, false)
+    }
+    let size = sh.pixel_size()
+    let (pw, ph) = (size.w.to_u64(), size.h.to_u64())
+    let raw = Vec.filled<u8>(size.byte_len(), 0)
+    let got = pw > 0 && ph > 0 && sh.read_pixels(mut raw) == size.byte_len()
+    scene.close()
+    sh.close()
+    if !got { return .None }
+    let ppm = ppm_of(raw.view_of(), pw, ph)
+    let .Some(img) = (try image.decode(ppm.view_of(), image.Caps.default())).ok() else { return .None }
+    let .Some(png) = (try image.png_encode(img)).ok() else { return .None }
+    let rgba: Vec<u8> = []
+    for i in 0..pw * ph {
+        rgba.push(raw[i * 4 + 2])
+        rgba.push(raw[i * 4 + 1])
+        rgba.push(raw[i * 4])
+        rgba.push(255)
+    }
+    .Some((move png, Pixels { w: pw, h: ph, rgba: move rgba }))
+}
+
+/// Solo el nombre de la carpeta. La personal es `~` (su nombre es el de la persona) y una sesión remota no
+/// muestra ninguna.
+pub fn shot_folder(cwd: str, home: str, remote: bool) -> str {
+    if remote { "" } else if cwd == home { "~" } else { base_name(cwd) }
+}
+
+/// Deja el PNG en Imágenes/Vein y devuelve el camino, o nada si no se pudo.
+pub fn save_shot(home: str, png: [u8]) -> str needs { std.sys.Fs, std.sys.Clock } {
+    let flavor = std.path.host_flavor()
+    let dir = std.path.join_in(flavor, std.path.join_in(flavor, home, "Pictures"), "Vein")
+    let path = std.path.join_in(flavor, dir, "vein-${std.time.wall_ns() / 1_000_000_000}.png")
+    let bytes: Vec<u8> = []
+    for b in png { bytes.push(b) }
+    let done = try { std.sys.Fs.make_dir_all(dir)?; std.sys.Fs.write(path, bytes)?; true } catch { std.sys.IoError { .. } => false }
+    if done { path } else { "" }
+}
