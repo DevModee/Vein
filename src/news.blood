@@ -1,0 +1,270 @@
+/// Novedades: qué trajo cada versión y el dibujo que la anuncia, armado por código: venas que crecen,
+/// el número que se junta punto por punto y un borde tramado que se mezcla con el cuadro.
+namespace vein
+
+/// La versión de esta copia. Una prueba comprueba que sea la de `package.blood`.
+pub const APP_VERSION: str = "0.2.0"
+
+/// Adónde lleva el botón de una novedad.
+@derive(Copy, Eq, Show)
+pub enum NewsGo { Needy, Share, Behavior, Appearance, Connect, Palette, Stay }
+
+pub const RELEASES: [str; 3] = ["0.2.0", "0.1.6", "0.1.5"]
+
+priv const V020: [(str, str, NewsGo); 8] = [
+    ("Every vein has a pulse", "Calm while it works, fast and bright when it waits for you.", .Needy),
+    ("Share a command as an image", "Keys, emails and IP addresses are hidden first.", .Share),
+    ("Server CPU and memory", "Shown at the top while you are in an SSH session.", .Behavior),
+    ("Agent teams in panes (experimental)", "Claude Code teammates get their own pane. Turn it on first.", .Behavior),
+    ("SSH sessions and file transfer", "Saved sessions, two file panels and folder sync.", .Connect),
+    ("Buttons, themes and recording", "You can also write in several panes at once.", .Palette),
+    ("German, French and Portuguese", "English and Spanish are still here.", .Appearance),
+    ("Clearer symbols", "The terminal font now draws @ $ % & the usual way.", .Stay),
+]
+
+priv const V016: [(str, str, NewsGo); 4] = [
+    ("Update button", "Vein finds new releases and restarts into them.", .Stay),
+    ("Copy the last command output", "No selecting. It is in the command palette.", .Palette),
+    ("Jump between commands", "Move up and down through your prompts.", .Palette),
+    ("Faster session restore", "Each shell starts when you first open its vein.", .Stay),
+]
+
+priv const V015: [(str, str, NewsGo); 3] = [
+    ("Default terminal on Windows", "Optional: new consoles open in Vein.", .Stay),
+    ("MSIX test package", "Lists Vein in the Windows terminal picker.", .Stay),
+    ("Steadier folder changes", "PowerShell no longer flickers when you change folders.", .Stay),
+]
+
+/// Las novedades de la versión `n` de `RELEASES`. Los paneles de agentes solo existen en Windows.
+pub fn release_items(n: u64, windows: bool) -> Vec<(str, str, NewsGo)> {
+    let out: Vec<(str, str, NewsGo)> = []
+    if n == 0 {
+        for i in 0..V020.len {
+            let (title, detail, go) = V020[i]
+            if i == 3 && !windows { continue }
+            out.push((title.clone(), detail.clone(), go))
+        }
+    } else if n == 1 {
+        for (title, detail, go) in V016 { out.push((title.clone(), detail.clone(), go)) }
+    } else {
+        for (title, detail, go) in V015 { out.push((title.clone(), detail.clone(), go)) }
+    }
+    out
+}
+
+/// Se muestran solas una vez por versión, y nunca en una instalación recién hecha.
+pub fn news_due(seen: str, used_before: bool) -> bool {
+    let last = seen.trim()
+    last != APP_VERSION && (!last.is_empty() || used_before)
+}
+
+priv const BAYER: [u64; 64] = [
+    0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26,
+    12, 44, 4, 36, 14, 46, 6, 38, 60, 28, 52, 20, 62, 30, 54, 22,
+    3, 35, 11, 43, 1, 33, 9, 41, 51, 19, 59, 27, 49, 17, 57, 25,
+    15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21,
+]
+
+/// Umbral de la trama ordenada de 8x8, entre 0 y 1.
+pub fn bayer(x: u64, y: u64) -> f32 { (BAYER[(y % 8) * 8 + x % 8].to_f32() + 0.5) / 64.0 }
+
+/// Cifras de 5x7 puntos, una fila por número; el bit 16 es la columna izquierda. La última es el punto.
+priv const GLYPHS: [u64; 77] = [
+    14, 17, 19, 21, 25, 17, 14,
+    4, 12, 4, 4, 4, 4, 14,
+    14, 17, 1, 2, 4, 8, 31,
+    31, 2, 4, 2, 1, 17, 14,
+    2, 6, 10, 18, 31, 2, 2,
+    31, 16, 30, 1, 1, 17, 14,
+    6, 8, 16, 30, 17, 17, 14,
+    31, 1, 2, 4, 8, 8, 8,
+    14, 17, 17, 14, 17, 17, 14,
+    14, 17, 17, 15, 1, 2, 12,
+    0, 0, 0, 0, 0, 12, 12,
+]
+
+/// Azar repetible: el mismo dibujo cada vez que se abre.
+priv struct Dice { s: u64 }
+
+priv fn Dice.roll(mut d: Dice) -> f32 {
+    d.s = d.s * 48271 % 2147483647
+    d.s.to_f32() / 2147483647.0
+}
+
+@derive(Copy)
+priv struct Branch { x: f32, y: f32, dx: f32, dy: f32, life: u64, thick: u64, from: f32 }
+
+/// Los colores del dibujo, como 0xRRGGBB.
+@derive(Copy)
+pub struct ArtInks { pub bg: u32, pub vein: u32, pub faint: u32, pub head: u32, pub number: u32, pub seam: u32 }
+
+/// Un dibujo por celdas: de qué color es cada una y en qué momento, de 0 a 1, aparece.
+pub struct Art {
+    pub cols: u64,
+    pub rows: u64,
+    pub inks: ArtInks,
+    pub ink: Vec<u32>,
+    pub when: Vec<f32>,
+    /// Las celdas del borde tramado van enteras; las demás dejan una rendija, como puntos.
+    pub solid: Vec<u8>,
+}
+
+/// Arma el dibujo de `version` en `cols` por `rows` celdas. Con `seam`, el borde de abajo se mezcla con el cuadro.
+pub fn make_art(cols: u64, rows: u64, version: str, inks: ArtInks, seam: bool) -> Art {
+    let n = cols * rows
+    let art = Art { cols, rows, inks, ink: Vec.filled<u32>(n, inks.bg), when: Vec.filled<f32>(n, 0.0), solid: Vec.filled<u8>(n, 0) }
+    let dice = Dice { s: 7919 }
+    for i in 0..version.len() { dice.s = (dice.s * 31 + version.byte(i).to_u64()) % 2147483647 }
+    art.grow_veins(mut dice)
+    art.stamp_number(version, mut dice)
+    if seam { art.blend_edge() }
+    art
+}
+
+/// Venas que salen de los dos costados y se juntan detrás del número.
+priv fn Art.grow_veins(mut art: Art, mut dice: Dice) {
+    let stack: Vec<Branch> = []
+    let (cols, rows) = (art.cols.to_f32(), art.rows.to_f32())
+    for (side, high) in [(0.0f32, 0.22f32), (0.0, 0.52), (0.0, 0.80), (1.0, 0.18), (1.0, 0.48), (1.0, 0.76)] {
+        stack.push(Branch { x: side * (cols - 1.0), y: high * rows, dx: 1.0 - 2.0 * side, dy: 0.0, life: (art.cols * 44) / 100, thick: 3, from: 0.0 })
+    }
+    let made: u64 = 0
+    while made < 90 {
+        let .Some(b) = (try stack.pop()).ok() else { break }
+        made += 1
+        let (x, y, dy) = (b.x, b.y, b.dy)
+        for step in 0..b.life {
+            dy = std.f32.max(-1.0, std.f32.min(1.0, dy + (dice.roll() - 0.5) * 0.8))
+            x += b.dx
+            y += dy * 0.6
+            if x < 0.0 || y < 0.0 || x >= cols || y >= rows { break }
+            let at = b.from + step.to_f32()
+            let when = 0.6 * std.f32.min(1.0, at / (cols * 0.6))
+            let color = if b.thick >= 3 { art.inks.vein } else { art.inks.faint }
+            art.dot(x.to_u64(), y.to_u64(), color, when)
+            if b.thick >= 3 && y + 1.0 < rows { art.dot(x.to_u64(), y.to_u64() + 1, color, when) }
+            if b.thick > 1 && step % 6 == 5 && dice.roll() < 0.6 {
+                let turn: f32 = if dice.roll() < 0.5 { -1.0 } else { 1.0 }
+                stack.push(Branch { x, y, dx: b.dx, dy: turn, life: (b.life * 45) / 100 + 3, thick: b.thick - 1, from: at })
+            }
+        }
+    }
+}
+
+priv fn Art.dot(mut art: Art, x: u64, y: u64, color: u32, when: f32) {
+    let i = y * art.cols + x
+    // Donde se cruzan manda la que llegó primero.
+    if art.ink[i] != art.inks.bg { return }
+    art.ink[i] = color
+    art.when[i] = when
+}
+
+priv fn glyph_of(b: u8) -> Option<u64> {
+    if b >= '0' && b <= '9' { return .Some((b - '0').to_u64()) }
+    if b == '.' { return .Some(10) }
+    .None
+}
+
+/// El número al medio, con un margen limpio alrededor para que las venas no lo ensucien.
+priv fn Art.stamp_number(mut art: Art, version: str, mut dice: Dice) {
+    let units: u64 = 0
+    for i in 0..version.len() { units += if version.byte(i) == '.' { 4 } else { 6 } }
+    if units == 0 { return }
+    let scale = std.num.max<u64>(1, std.num.min((art.rows * 55) / 700, (art.cols * 66) / (units * 100)))
+    let (wide, high) = ((units - 1) * scale, 7 * scale)
+    if wide + 2 > art.cols || high + 2 > art.rows { return }
+    let (left, top) = ((art.cols - wide) / 2, (art.rows - high) / 2 - std.num.min((art.rows - high) / 2, art.rows / 14))
+    for y in top - std.num.min(top, scale)..std.num.min(art.rows, top + high + scale) {
+        for x in left - std.num.min(left, scale * 2)..std.num.min(art.cols, left + wide + scale * 2) {
+            art.ink[y * art.cols + x] = art.inks.bg
+        }
+    }
+    let at = left
+    for i in 0..version.len() {
+        let b = version.byte(i)
+        let .Some(g) = glyph_of(b) else { continue }
+        // El punto ocupa las dos columnas del medio: se corre una a la izquierda.
+        let (from, span): (u64, u64) = if b == '.' { (1, 3) } else { (0, 5) }
+        for row in 0..7u64 {
+            let bits = GLYPHS[g * 7 + row]
+            for col in 0..span {
+                if (bits / (16u64 >> (from + col).to_u32())) % 2 == 0 { continue }
+                for dy in 0..scale {
+                    for dx in 0..scale {
+                        let (x, y) = (at + col * scale + dx, top + row * scale + dy)
+                        if x >= art.cols || y >= art.rows { continue }
+                        art.ink[y * art.cols + x] = art.inks.number
+                        art.when[y * art.cols + x] = 0.35 + 0.65 * (bayer(x, y) * 0.5 + dice.roll() * 0.5)
+                    }
+                }
+            }
+        }
+        at += if b == '.' { 4 * scale } else { 6 * scale }
+    }
+}
+
+/// El quinto de abajo pasa de a puntos al color del cuadro que sigue.
+priv fn Art.blend_edge(mut art: Art) {
+    let tall = std.num.max<u64>(4, art.rows / 5)
+    if tall >= art.rows { return }
+    let from = art.rows - tall
+    for y in from..art.rows {
+        let share = (y - from + 1).to_f32() / tall.to_f32()
+        for x in 0..art.cols {
+            if bayer(x, y) >= share { continue }
+            let i = y * art.cols + x
+            art.ink[i] = art.inks.seam
+            art.when[i] = 0.0
+            art.solid[i] = 1
+        }
+    }
+}
+
+/// El color que muestra la celda `i` cuando el dibujo va por `t`, de 0 a 1.
+pub fn Art.color_at(art: Art, i: u64, t: f32) -> u32 {
+    let when = art.when[i]
+    if when > t { return art.inks.bg }
+    let color = art.ink[i]
+    // La punta de cada vena brilla mientras avanza.
+    if t < 1.0 && t - when < 0.07 && (color == art.inks.vein || color == art.inks.faint) { return art.inks.head }
+    color
+}
+
+/// Si la capa de bienvenida todavía tapa la celda: se abre desde el centro, a puntos.
+pub fn covered(x: u64, y: u64, cols: u64, rows: u64, t: f32) -> bool {
+    let gone = (t - 0.45) / 0.55
+    if gone <= 0.0 { return true }
+    let (cx, cy) = (cols.to_f32() / 2.0, rows.to_f32() / 2.0)
+    let far = std.f32.max(std.f32.abs(x.to_f32() + 0.5 - cx) / cx, std.f32.abs(y.to_f32() + 0.5 - cy) / cy)
+    far * 0.6 + bayer(x, y) * 0.4 >= gone * 1.02
+}
+
+/// Un canal de un color 0xRRGGBB.
+priv fn channel(color: u32, shift: u32) -> u8 { ((color >> shift) & 255u32).to_u8() }
+
+/// Pinta el dibujo en `out`, RGBA de `cols * cell` por `rows * cell`. Con `cover` es la capa que tapa
+/// toda la ventana y se va deshaciendo: el dibujo se completa en la primera mitad.
+pub fn Art.paint(art: Art, t: f32, cell: u64, cover: bool, mut out: Vec<u8>) {
+    let wide = art.cols * cell
+    if out.len() < wide * art.rows * cell * 4 { return }
+    let shape = if cover { std.f32.min(1.0, t / 0.4) } else { t }
+    for cy in 0..art.rows {
+        for cx in 0..art.cols {
+            let i = cy * art.cols + cx
+            let shown = !cover || covered(cx, cy, art.cols, art.rows, t)
+            let color = art.color_at(i, shape)
+            let size = if art.solid[i] == 1 || cell < 3 { cell } else { cell - 1 }
+            for py in 0..cell {
+                let row = ((cy * cell + py) * wide + cx * cell) * 4
+                for px in 0..cell {
+                    let c = if px < size && py < size { color } else { art.inks.bg }
+                    let at = row + px * 4
+                    out[at] = channel(c, 16)
+                    out[at + 1] = channel(c, 8)
+                    out[at + 2] = channel(c, 0)
+                    out[at + 3] = if shown { 255u8 } else { 0u8 }
+                }
+            }
+        }
+    }
+}

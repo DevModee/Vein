@@ -1,0 +1,51 @@
+namespace vein
+
+test "la versión que se anuncia es la del paquete" {
+    provide { std.sys.Host } {
+        let text: str = (try std.sys.Fs.read_text("package.blood")).ok() ?? ""
+        assert text.contains("version: \"$APP_VERSION\"")
+        assert RELEASES[0] == APP_VERSION
+    }
+}
+
+test "las novedades salen una vez al actualizar y nunca en una instalación nueva" {
+    assert news_due("0.1.6", false)
+    assert news_due("", true)
+    assert !news_due("", false)
+    assert !news_due(APP_VERSION, true)
+    assert !news_due("$APP_VERSION\r\n", true)
+}
+
+test "cada versión trae novedades y fuera de Windows no se ofrecen los paneles" {
+    for n in 0..RELEASES.len { assert !release_items(n, true).is_empty() }
+    assert release_items(0, true).len() == release_items(0, false).len() + 1
+    for (title, _, _) in release_items(0, false) { assert !title.contains("Agent teams") }
+}
+
+test "la capa de bienvenida tapa todo al empezar y nada al terminar" {
+    for y in 0..40u64 {
+        for x in 0..60u64 {
+            assert covered(x, y, 60, 40, 0.0)
+            assert !covered(x, y, 60, 40, 1.0)
+        }
+    }
+}
+
+test "el dibujo arranca vacío, termina completo y ocupa lo justo" {
+    let inks = ArtInks { bg: 0x000000, vein: 0x800000, faint: 0x400000, head: 0xFF0000, number: 0xFFFFFF, seam: 0x222222 }
+    let art = make_art(140, 40, "0.2.0", inks, true)
+    let (number, early, late): (u64, u64, u64) = (0, 0, 0)
+    for i in 0..140 * 40 {
+        if art.color_at(i, 1.0) == inks.number { number += 1 }
+        if art.color_at(i, 0.0) != inks.bg { early += 1 }
+        if art.color_at(i, 1.0) != inks.bg { late += 1 }
+    }
+    assert number > 100 && late > number + early
+    // Un buffer chico no se toca.
+    let short: Vec<u8> = Vec.filled<u8>(64, 7)
+    art.paint(1.0, 3, false, mut short)
+    assert short[0] == 7
+    let full: Vec<u8> = Vec.filled<u8>(140 * 40 * 9 * 4, 7)
+    art.paint(1.0, 3, false, mut full)
+    assert full[3] == 255
+}

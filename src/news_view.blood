@@ -1,0 +1,239 @@
+/// El cuadro de novedades: se recorre con el mouse o las flechas y cada cosa lleva a probarla.
+namespace vein
+
+priv const GROW_NS: u64 = 1_400_000_000
+priv const COVER_NS: u64 = 1_600_000_000
+priv const PAINT_NS: u64 = 15_000_000
+priv const ITEM_H: f32 = 30.0
+
+pub struct WhatsNew {
+    /// Versión elegida, en `RELEASES`, y novedad elegida dentro de ella.
+    pub release: u64 = 0,
+    pub picked: u64 = 0,
+    pub art: Option<Art> = .None,
+    pub pixels: Vec<u8> = [],
+    pub banner: Option<ui.ImageId> = .None,
+    /// Cuándo empieza a armarse el dibujo y si ya terminó: quieto no gasta nada.
+    pub from: u64 = 0,
+    pub done: bool = false,
+    pub cover: Option<Art> = .None,
+    pub cover_pixels: Vec<u8> = [],
+    pub cover_image: Option<ui.ImageId> = .None,
+    /// Cuándo arrancó la capa de bienvenida; 0 si no hay.
+    pub cover_from: u64 = 0,
+    pub painted: u64 = 0,
+    /// Lado de cada celda en píxeles, del dibujo y de la capa, y píxeles por punto.
+    pub cell: u64 = 4,
+    pub cover_cell: u64 = 9,
+    pub scale: f32 = 1.0,
+}
+
+/// Abre el cuadro en la versión de ahora. Con `welcome` primero se tapa la ventana y se destapa de a puntos.
+pub fn App.open_news(mut a: App, welcome: bool) {
+    let moving = a.prefs.motion
+    a.news.release = 0
+    a.news.picked = 0
+    a.news.art = .None
+    a.news.done = false
+    a.news.cover_from = if welcome && moving { a.now } else { 0 }
+    a.news.from = if welcome && moving { a.now + 1_100_000_000 } else { a.now }
+    a.news.painted = 0
+    a.overlay = .News
+    a.dirty = true
+}
+
+pub fn App.show_release(mut a: App, n: u64) {
+    if n >= RELEASES.len { return }
+    a.news.release = n
+    a.news.picked = 0
+    a.replay_news()
+}
+
+pub fn App.replay_news(mut a: App) {
+    a.news.art = .None
+    a.news.done = false
+    a.news.from = a.now
+    a.news.painted = 0
+    a.dirty = true
+}
+
+pub fn App.news_step(mut a: App, by: i64) {
+    let n = release_items(a.news.release, std.os.windows()).len()
+    if n == 0 { return }
+    a.news.picked = if by > 0 { (a.news.picked + 1) % n } else { (a.news.picked + n - 1) % n }
+    a.dirty = true
+}
+
+/// Tamaño del dibujo de arriba, en puntos.
+priv fn App.news_banner(a: App) -> (f32, f32) {
+    (std.f32.max(200.0, std.f32.min(620.0, a.win_w - 32.0)), std.f32.max(90.0, std.f32.min(176.0, a.win_h * 0.23)))
+}
+
+priv fn App.news_inks(a: App) -> ArtInks {
+    ArtInks { bg: 0x000000, vein: a.look.accent, faint: a.look.dim_accent, head: a.look.accent_text, number: 0xF2EDE8, seam: a.look.raised }
+}
+
+/// Dibuja el próximo cuadro de la animación y lo sube. Al cerrar, suelta las imágenes.
+pub fn pump_news(mut a: App, mut r: Rig, scale: f32) needs { ui.WindowHost } {
+    if !(a.overlay is .News) {
+        if a.news.banner is .Some(id) { r.sh.release_image(id); a.news.banner = .None }
+        if a.news.cover_image is .Some(id) { r.sh.release_image(id); a.news.cover_image = .None }
+        a.news.art = .None
+        a.news.cover = .None
+        a.news.pixels = []
+        a.news.cover_pixels = []
+        a.news.cover_from = 0
+        return
+    }
+    if a.news.painted != 0 && elapsed(a.news.painted, a.now) < PAINT_NS { return }
+    a.news.painted = a.now
+    a.news.scale = std.f32.max(0.5, scale)
+    let cell = std.num.max<u64>(3, std.f32.round(4.0 * a.news.scale).to_u64())
+    let (w, h) = a.news_banner()
+    let (cols, rows) = ((w * a.news.scale).to_u64() / cell, (h * a.news.scale).to_u64() / cell)
+    let fits = match a.news.art { .Some(art) => art.cols == cols && art.rows == rows, .None => false }
+    if !fits {
+        a.news.cell = cell
+        a.news.pixels = Vec.filled<u8>(cols * rows * cell * cell * 4, 0)
+        a.news.art = .Some(make_art(cols, rows, RELEASES[a.news.release], a.news_inks(), true))
+        a.news.done = false
+    }
+    if !a.news.done {
+        let t: f32 = if !a.prefs.motion { 1.0 } else { std.f32.min(1.0, elapsed(a.news.from, a.now).to_f32() / GROW_NS.to_f32()) }
+        if a.news.art is .Some(art) {
+            art.paint(t, a.news.cell, false, mut a.news.pixels)
+            a.news.banner = .Some(r.sh.replace_image(a.news.banner ?? ui.ImageId.none(), a.news.pixels.view_of(), art.cols * a.news.cell, art.rows * a.news.cell))
+        }
+        if t >= 1.0 { a.news.done = true }
+        a.dirty = true
+    }
+    if a.news.cover_from > 0 { paint_cover(mut a, mut r) }
+}
+
+/// La capa que tapa la ventana al estrenar una versión.
+priv fn paint_cover(mut a: App, mut r: Rig) needs { ui.WindowHost } {
+    let t = elapsed(a.news.cover_from, a.now).to_f32() / COVER_NS.to_f32()
+    a.dirty = true
+    if t >= 1.0 {
+        if a.news.cover_image is .Some(id) { r.sh.release_image(id); a.news.cover_image = .None }
+        a.news.cover = .None
+        a.news.cover_pixels = []
+        a.news.cover_from = 0
+        return
+    }
+    if a.news.cover is .None {
+        let cell = std.num.max<u64>(6, std.f32.round(9.0 * a.news.scale).to_u64())
+        let (cols, rows) = ((a.win_w * a.news.scale).to_u64() / cell + 1, (a.win_h * a.news.scale).to_u64() / cell + 1)
+        a.news.cover_cell = cell
+        a.news.cover_pixels = Vec.filled<u8>(cols * rows * cell * cell * 4, 0)
+        a.news.cover = .Some(make_art(cols, rows, APP_VERSION, a.news_inks(), false))
+    }
+    if a.news.cover is .Some(art) {
+        art.paint(t, a.news.cover_cell, true, mut a.news.cover_pixels)
+        a.news.cover_image = .Some(r.sh.replace_image(a.news.cover_image ?? ui.ImageId.none(), a.news.cover_pixels.view_of(), art.cols * a.news.cover_cell, art.rows * a.news.cover_cell))
+    }
+}
+
+priv fn go_label(go: NewsGo) -> str {
+    match go {
+        .Needy => "Go to it",
+        .Share => "Share now",
+        .Behavior | .Appearance => "Open settings",
+        .Connect => "Connect",
+        .Palette => "Open the palette",
+        .Stay => "",
+    }
+}
+
+pub fn draw_news(a: App, mut v: ui.View<Msg>, seen: f32) {
+    let (w, h) = a.news_banner()
+    let items = release_items(a.news.release, std.os.windows())
+    let top = std.f32.max(12.0, (a.win_h - h - ITEM_H * items.len().to_f32() - 160.0) / 2.0)
+    panel(a, mut v, seen, w, top) { mut v =>
+        v.col("news", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+            let black = v.style(ui.Style { bg: .Some(ink(0x000000)), clip_children: true })
+            v.row("banner", ui.Box { style: black, w: .Fill, h: .Fixed { pt: h }, align: .Center, justify: .Center }) { mut v =>
+                if a.news.banner is .Some(id) && a.news.art is .Some(art) {
+                    v.image("art", ui.Size { w: (art.cols * a.news.cell).to_f32() / a.news.scale, h: (art.rows * a.news.cell).to_f32() / a.news.scale }, id)
+                }
+            }
+            v.on_click(.NewsReplay)
+            v.describe(0u8, a.t("Play the animation again"))
+            v.row("releases", ui.Box { w: .Fill, h: .Hug, gap: 6.0, pad: ui.Insets { left: 16.0, top: 10.0, right: 16.0, bottom: 4.0 } }) { mut v =>
+                for i in 0..RELEASES.len { draw_release(a, mut v, i) }
+            }
+            v.col("items", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 8.0, top: 4.0, right: 8.0, bottom: 4.0 } }) { mut v =>
+                for i in 0..items.len() {
+                    let (title, detail, _) = items[i]
+                    draw_item(a, mut v, i, a.t(title), a.t(detail))
+                }
+            }
+            v.row("foot", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, justify: .End, pad: ui.Insets { left: 20.0, top: 6.0, right: 16.0, bottom: 16.0 } }) { mut v =>
+                let note = txt(mut v, a.look.faint, a.look.small, UI_REGULAR)
+                v.text("v", "Vein $APP_VERSION", note)
+                v.space()
+                if a.news.picked < items.len() {
+                    let (_, _, go) = items[a.news.picked]
+                    if go != .Stay { button(a, mut v, "go", a.t(go_label(go)), true, .NewsGo) }
+                }
+                button(a, mut v, "no", a.t("Close"), false, .Dismiss)
+            }
+        }
+    }
+}
+
+priv fn draw_release(a: App, mut v: ui.View<Msg>, i: u64) {
+    let on = i == a.news.release
+    let st = v.style(ui.Style { radius: a.look.r_small, bg: if on { .Some(ink(a.look.selected)) } else { .None }, hover_bg: .Some(ink(a.look.selected)) })
+    let name: str = RELEASES[i].clone()
+    v.row_at("release", i, ui.Box { style: st, w: .Hug, h: .Fixed { pt: 26.0 }, align: .Center, pad: ui.Insets.xy(11.0, 0.0) }) { mut v =>
+        let t = txt(mut v, if on { a.look.text } else { a.look.muted }, a.look.small, UI_MEDIUM)
+        v.text("t", name, t)
+    }
+    v.on_click(.NewsRelease(i))
+    v.describe(0u8, name)
+}
+
+/// Una novedad; la elegida muestra además de qué se trata.
+priv fn draw_item(a: App, mut v: ui.View<Msg>, i: u64, title: str, detail: str) {
+    let on = i == a.news.picked
+    let st = v.style(ui.Style { radius: a.look.r_small, bg: if on { .Some(ink(a.look.picked)) } else { .None }, hover_bg: .Some(ink(if on { a.look.picked } else { a.look.selected })) })
+    v.col_at("item", i, ui.Box { style: st, w: .Fill, h: .Hug, pad: ui.Insets { left: 12.0, top: 0.0, right: 12.0, bottom: if on { 8.0 } else { 0.0 } } }) { mut v =>
+        v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: ITEM_H }, align: .Center, gap: 10.0 }) { mut v =>
+            let dot = v.style(ui.Style { bg: .Some(ink(if on { a.look.accent } else { a.look.faint })) })
+            v.rect("dot", ui.Box { style: dot, w: .Fixed { pt: 5.0 }, h: .Fixed { pt: 5.0 } })
+            let t = txt(mut v, a.look.text, a.look.font, if on { UI_MEDIUM } else { UI_REGULAR })
+            v.text("t", title, t)
+        }
+        if on {
+            v.row("more", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 15.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                let d = txt(mut v, a.look.muted, a.look.small, UI_REGULAR)
+                v.text("d", detail, d)
+            }
+        }
+    }
+    v.on_click(.NewsPick(i))
+    v.describe(0u8, title)
+}
+
+/// La capa de bienvenida, por encima de todo y sin recibir clics.
+pub fn draw_cover(a: App, mut v: ui.View<Msg>) {
+    if a.news.cover_from == 0 { return }
+    let .Some(id) = a.news.cover_image else { return }
+    let .Some(art) = a.news.cover else { return }
+    let over = v.style(ui.Style { overlay: true, blocks_input: false, clip_children: true })
+    v.col("cover_at", ui.Box { style: over, w: .Fill, h: .Fill }) { mut v =>
+        v.image("cover", ui.Size { w: (art.cols * a.news.cover_cell).to_f32() / a.news.scale, h: (art.rows * a.news.cover_cell).to_f32() / a.news.scale }, id)
+    }
+    v.decorative()
+}
+
+/// Al abrir la primera ventana: si la copia es nueva, anuncia la versión y lo deja anotado.
+pub fn welcome_news(mut a: App, used_before: bool, can_write: bool) needs { std.sys.Fs } {
+    let path = std.path.join(a.data, "seen-version.txt")
+    let seen: str = (try std.sys.Fs.read_text(path)).ok() ?? ""
+    if seen.trim() == APP_VERSION { return }
+    // Sin poder anotarlo volvería a salir cada vez.
+    if !can_write || (try store(path, APP_VERSION)).ok() is .None { return }
+    if news_due(seen, used_before) { a.open_news(true) }
+}
