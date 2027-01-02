@@ -1,0 +1,294 @@
+/// CPU y memoria de los servidores abiertos por SSH: otra conexión lee `/proc` cada tres segundos.
+/// Nunca insiste con una autenticación rechazada, para no hacer que el servidor bloquee la cuenta.
+namespace vein
+
+/// Lo que corre en el servidor. Entre comillas para que lo tome `sh` aunque la cuenta use otra shell.
+pub const STATS_SCRIPT: str = "sh -c 'while :; do head -n1 /proc/stat; grep -e MemTotal: -e MemAvailable: /proc/meminfo; echo VEIN || exit; sleep 3; done'"
+
+priv const STATS_LINE: u64 = 512
+priv const STATS_POLL_NS: u64 = 250_000_000
+/// Sin datos por este tiempo se da la conexión por perdida.
+priv const STATS_MUTE_NS: u64 = 30_000_000_000
+priv const STATS_RETRY_NS: u64 = 60_000_000_000
+priv const STATS_TRIES: u64 = 3
+
+@derive(Copy, Eq, Show)
+pub struct Stat { pub cpu: u8, pub used_kb: u64, pub total_kb: u64 }
+
+@derive(Copy, Eq, Show)
+pub enum Reading { Sample(Stat), Unsupported }
+
+/// Arma las muestras a partir de lo que va llegando.
+pub struct Meter {
+    pub line: Vec<u8> = [],
+    /// Tiempos de procesador de la vuelta anterior y de esta.
+    pub was_busy: u64 = 0,
+    pub was_all: u64 = 0,
+    pub busy: u64 = 0,
+    pub all: u64 = 0,
+    pub total_kb: u64 = 0,
+    pub free_kb: u64 = 0,
+}
+
+priv fn numbers(line: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let n: u64 = 0
+    let any = false
+    for i in 0..line.len() {
+        let b = line.byte(i)
+        if b >= '0' && b <= '9' { n = std.num.min(n, 1_000_000_000_000_000) * 10 + (b - '0').to_u64(); any = true }
+        else if any { out.push(n); n = 0; any = false }
+    }
+    if any { out.push(n) }
+    out
+}
+
+priv fn Meter.take(mut m: Meter, line: str) -> Option<Reading> {
+    if line.starts_with("cpu ") {
+        let v = numbers(line)
+        if v.len() < 5 { return .None }
+        // usuario, nice, sistema, ocioso, espera de disco, interrupciones y robado. Lo de invitados ya está en usuario.
+        let all: u64 = 0
+        for i in 0..std.num.min(v.len(), 8) { all += v[i] }
+        m.all = all
+        m.busy = all - v[3] - v[4]
+    } else if line.starts_with("MemTotal:") {
+        let v = numbers(line)
+        if v.len() > 0 { m.total_kb = v[0] }
+    } else if line.starts_with("MemAvailable:") {
+        let v = numbers(line)
+        if v.len() > 0 { m.free_kb = v[0] }
+    } else if line == "VEIN" {
+        if m.all == 0 || m.total_kb == 0 { return .Some(.Unsupported) }
+        // La primera vuelta no tiene con qué comparar.
+        let out: Option<Reading> = .None
+        if m.was_all > 0 && m.all > m.was_all {
+            let span = m.all - m.was_all
+            let busy = if m.busy > m.was_busy { std.num.min(m.busy - m.was_busy, span) } else { 0 }
+            let cpu = ((busy * 100 + span / 2) / span).to_u8()
+            out = .Some(.Sample(Stat { cpu, used_kb: m.total_kb - std.num.min(m.free_kb, m.total_kb), total_kb: m.total_kb }))
+        }
+        m.was_all = m.all
+        m.was_busy = m.busy
+        m.all = 0
+        m.total_kb = 0
+        m.free_kb = 0
+        return out
+    }
+    .None
+}
+
+/// Devuelve la lectura más nueva que se completó con estos bytes.
+pub fn Meter.feed(mut m: Meter, bytes: [u8]) -> Option<Reading> {
+    let last: Option<Reading> = .None
+    for b in bytes {
+        if b == '\n' {
+            let text = std.text.from_utf8_lossy(m.line.view_of())
+            m.line = []
+            if m.take(text.trim_end().clone()) is .Some(r) { last = .Some(r) }
+        } else if m.line.len() < STATS_LINE { m.line.push(b) }
+    }
+    last
+}
+
+priv fn gb(kb: u64) -> str {
+    let tenths = (kb * 10 + 524_288) / 1_048_576
+    "${tenths / 10}.${tenths % 10}"
+}
+
+pub fn Stat.text(s: Stat) -> str { "CPU ${s.cpu}%  RAM ${gb(s.used_kb)}/${gb(s.total_kb)} GB" }
+
+/// Procesador o memoria al límite.
+pub fn Stat.hot(s: Stat) -> bool { s.cpu >= 90 || s.total_kb > 0 && s.used_kb * 10 >= s.total_kb * 9 }
+
+pub enum StatJob { Watch { key: str, args: Vec<str>, env: Vec<str> }, Drop { key: str } }
+
+/// `again` en `Down`: se cortó por la red y vale la pena volver a probar más tarde.
+pub enum StatNews { Sample { key: str, stat: Stat }, Down { key: str, again: bool } }
+
+priv struct Probe {
+    key: str,
+    child: std.sys.IoChild,
+    rx: std.bytes.Bytes,
+    meter: Meter,
+    heard_ns: u64,
+    alive: bool,
+}
+
+priv fn start_probe(key: str, args: [str], env: [str]) -> Option<Probe> needs { std.sys.Process, std.sys.Clock } {
+    let cmd = std.sys.command("ssh")
+    for x in args { std.sys.arg(mut cmd, x) }
+    if env.len > 0 {
+        let all: Vec<str> = []
+        for x in env { all.push(x.clone()) }
+        cmd.env = .Some(move all)
+    }
+    let .Some(child) = (try std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())).ok() else { return .None }
+    .Some(Probe { key: key.clone(), child: move child, rx: std.bytes.Bytes.with_capacity(4096), meter: Meter {}, heard_ns: std.sys.Clock.now(), alive: false })
+}
+
+/// Cierra la conexión. Solo un corte de red, o una que ya andaba, merece otro intento.
+priv fn end_probe(move p: Probe, news: std.sync.Channel<StatNews>) needs { std.sys.Process } {
+    let Probe { key, child, alive, .. } = move p
+    let err = std.bytes.Bytes.new()
+    for _ in 0..8 {
+        let n = try { child.read_stderr_within(mut err, 20_000_000)? } catch { std.sys.IoError { .. } => 0u64 }
+        if n == 0 { break }
+    }
+    std.sys.IoChild.abort(move child)
+    let said = err.into_str_lossy()
+    let bytes = std.bytes.of_str(said)
+    let again = alive || network_trouble(bytes.view_of())
+    let _ = news.send(.Down { key: move key, again })
+}
+
+/// Una conexión por servidor, todas en este hilo. Sin ninguna, duerme esperando un pedido.
+pub fn stats_worker(jobs: std.sync.Channel<StatJob>, news: std.sync.Channel<StatNews>, stop: std.sync.Atomic<bool>)
+    needs { std.sys.Process, std.sys.Clock } {
+    let probes: Vec<Probe> = []
+    while !stop.load(.SeqCst) {
+        let next: Option<StatJob> = .None
+        if probes.is_empty() {
+            let got: Option<StatJob> = .Some(jobs.recv() catch { std.sync.ChannelClosed => break })
+            next = move got
+        } else if jobs.try_recv() is .Ok(j) { next = .Some(move j) }
+        if next is .Some(job) {
+            match job {
+                .Watch { key, args, env } => {
+                    if start_probe(key, args.view_of(), env.view_of()) is .Some(p) { probes.push(move p) }
+                    else { let _ = news.send(.Down { key: key.clone(), again: false }) }
+                }
+                .Drop { key } => {
+                    let i: u64 = 0
+                    while i < probes.len() {
+                        if probes[i].key == key && (try probes.swap_remove(i)).ok() is .Some(p) {
+                            let Probe { child, .. } = move p
+                            std.sys.IoChild.abort(move child)
+                        } else { i += 1 }
+                    }
+                }
+            }
+            continue
+        }
+        let each = STATS_POLL_NS / probes.len()
+        let i: u64 = 0
+        while i < probes.len() {
+            let got: Result<u64, std.sys.IoError> = try probes[i].child.read_stdout_within(mut probes[i].rx, each)
+            let lost = match got {
+                .Ok(0) => true,
+                .Ok(_) => {
+                    probes[i].heard_ns = std.sys.Clock.now()
+                    let bytes = probes[i].rx.view_range(0, probes[i].rx.len()).to_vec()
+                    probes[i].rx.consume(bytes.len())
+                    match probes[i].meter.feed(bytes.view_of()) {
+                        .Some(.Sample(stat)) => {
+                            probes[i].alive = true
+                            let _ = news.send(.Sample { key: probes[i].key.clone(), stat })
+                            false
+                        }
+                        // No es Linux: no hay de dónde leer.
+                        .Some(.Unsupported) => true,
+                        .None => false,
+                    }
+                }
+                .Err(e) => !(e.kind is .TimedOut | .WouldBlock) || elapsed(probes[i].heard_ns, std.sys.Clock.now()) > STATS_MUTE_NS,
+            }
+            if lost && (try probes.swap_remove(i)).ok() is .Some(p) { end_probe(move p, news) } else { i += 1 }
+        }
+    }
+    for p in move probes {
+        let Probe { child, .. } = move p
+        std.sys.IoChild.abort(move child)
+    }
+}
+
+/// Lo que se sabe de un servidor.
+pub struct Server {
+    pub key: str,
+    /// Hay una conexión leyéndolo.
+    pub live: bool = false,
+    pub last: Option<Stat> = .None,
+    pub tries: u64 = 0,
+    /// Desde cuándo se puede volver a probar; cero si no se vuelve a probar.
+    pub at_ns: u64 = 0,
+}
+
+pub fn App.server_ix(a: App, key: str) -> Option<u64> {
+    for i in 0..a.servers.len() { if a.servers[i].key == key { return .Some(i) } }
+    .None
+}
+
+/// Aplica lo que mandó el hilo. Devuelve si cambió algo de lo que se ve.
+pub fn App.stat_news(mut a: App, n: StatNews) -> bool {
+    match n {
+        .Sample { key, stat } => {
+            let .Some(i) = a.server_ix(key) else { return false }
+            if !a.servers[i].live { return false }
+            a.servers[i].tries = 0
+            let same = a.servers[i].last is .Some(was) && was.text() == stat.text()
+            a.servers[i].last = .Some(stat)
+            !same
+        }
+        .Down { key, again } => {
+            let .Some(i) = a.server_ix(key) else { return false }
+            if !a.servers[i].live { return false }
+            a.servers[i].live = false
+            a.servers[i].last = .None
+            a.servers[i].at_ns = if again && a.servers[i].tries < STATS_TRIES { a.now + STATS_RETRY_NS } else { 0 }
+            a.servers[i].tries += 1
+            true
+        }
+    }
+}
+
+/// La muestra del servidor del panel con el foco.
+pub fn App.focused_stat(a: App) -> Option<Stat> {
+    if !a.prefs.server_stats { return .None }
+    let .Some(i) = a.focus_ix() else { return .None }
+    let .Some(h) = a.panes[i].host else { return .None }
+    if !h.ssh() || a.panes[i].act.ended { return .None }
+    let .Some(s) = a.server_ix(h.vault_key()) else { return .None }
+    a.servers[s].last
+}
+
+/// Si el cursor está detrás de un prompt de shell: Windows no tiene otra forma de saber que ssh ya entró.
+pub fn at_prompt(left: str) -> bool {
+    let t = left.trim_end()
+    t.ends_with("$") || t.ends_with("#") || t.ends_with("%") || t.ends_with(">") || t.ends_with("❯")
+}
+
+priv fn logged_in(a: App, i: u64) -> bool {
+    a.panes[i].retry.up || std.os.windows() && elapsed(a.panes[i].act.last_out_ns, a.now) > 1_500_000_000 && at_prompt(left_of_cursor(a, i))
+}
+
+/// Abre las conexiones que faltan, cierra las que sobran y recibe las muestras.
+pub fn pump_stats(mut a: App, jobs: std.sync.Channel<StatJob>, news: std.sync.Channel<StatNews>)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env } {
+    while news.try_recv() is .Ok(n) { if a.stat_news(n) { a.dirty = true } }
+    // Sin ningún panel con ese servidor, o apagado en la configuración, se cierra.
+    let i: u64 = 0
+    while i < a.servers.len() {
+        let used = false
+        if a.prefs.server_stats {
+            for p in a.panes { if !p.act.ended && p.host is .Some(h) && h.vault_key() == a.servers[i].key { used = true; break } }
+        }
+        if used { i += 1; continue }
+        if a.servers[i].live { let _ = jobs.send(.Drop { key: a.servers[i].key.clone() }) }
+        let _ = try a.servers.remove(i)
+        a.dirty = true
+    }
+    if !a.prefs.server_stats || a.active >= a.veins.len() { return }
+    for id in a.veins[a.active].tree.leaves() {
+        let .Some(p) = a.pane_ix(id) else { continue }
+        let .Some(h) = a.panes[p].host.clone() else { continue }
+        if !h.ssh() || a.panes[p].act.ended { continue }
+        let key = h.vault_key()
+        let known = a.server_ix(key)
+        if known is .Some(s) && (a.servers[s].live || a.servers[s].at_ns == 0 || a.now < a.servers[s].at_ns) { continue }
+        if !logged_in(a, p) { continue }
+        let env = with_env(ask_env(h, a.data, false))
+        let args = stats_args(h.quiet(env), a.home)
+        if known is .Some(s) { a.servers[s].live = true } else { a.servers.push(Server { key: key.clone(), live: true }) }
+        let _ = jobs.send(.Watch { key, args, env })
+    }
+}

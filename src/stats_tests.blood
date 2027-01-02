@@ -1,0 +1,39 @@
+namespace vein
+
+priv fn block(cpu: str) -> str { "$cpu\nMemTotal:        8000000 kB\nMemAvailable:    5000000 kB\nVEIN\n" }
+
+test "la segunda vuelta ya dice cuánto procesador y memoria se usa" {
+    let m = Meter {}
+    assert m.feed(std.bytes.of_str(block("cpu  100 0 100 700 100 0 0 0 0 0")).view_of()) is .None
+    let got = m.feed(std.bytes.of_str(block("cpu  200 0 150 800 150 0 0 0 0 0")).view_of())
+    assert got == .Some(.Sample(Stat { cpu: 50, used_kb: 3000000, total_kb: 8000000 }))
+}
+
+test "llega partido en pedazos y con fin de línea de Windows" {
+    let m = Meter {}
+    let text = "${block("cpu 1 0 1 8 0 0 0 0")}${block("cpu 2 0 2 16 0 0 0 0")}"
+    let bytes = std.bytes.of_str(std.text.replace(text, "\n", "\r\n"))
+    let seen: u64 = 0
+    for i in 0..bytes.len() {
+        let one: [u8; 1] = [bytes[i]]
+        if m.feed(one[0..1]) is .Some(_) { seen += 1 }
+    }
+    assert seen == 1
+}
+
+test "sin /proc no es Linux" {
+    let m = Meter {}
+    assert m.feed(std.bytes.of_str("VEIN\n").view_of()) == .Some(.Unsupported)
+}
+
+test "el texto va en GB con un decimal y avisa al límite" {
+    assert Stat { cpu: 12, used_kb: 3250000, total_kb: 8070000 }.text() == "CPU 12%  RAM 3.1/7.7 GB"
+    assert !Stat { cpu: 12, used_kb: 1, total_kb: 100 }.hot()
+    assert Stat { cpu: 95, used_kb: 1, total_kb: 100 }.hot()
+    assert Stat { cpu: 1, used_kb: 95, total_kb: 100 }.hot()
+}
+
+test "solo un prompt de shell cuenta como sesión abierta" {
+    assert at_prompt("ana@box:~$ ") && at_prompt("root@box:/# ") && at_prompt("box% ") && at_prompt("~ ❯ ")
+    assert !at_prompt("ana@box's password: ") && !at_prompt("Enter passphrase for key: ") && !at_prompt("(yes/no/[fingerprint])? ") && !at_prompt("")
+}
