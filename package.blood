@@ -1,7 +1,7 @@
 /// Vein: terminal nativa y personal para Windows (`vein.main`, `namespace vein`).
 Package {
     name: "vein"
-    version: "0.1.6"
+    version: "0.2.0"
     toolchain: "0.0.28"
     src: "src"
     entry: "vein.main"
@@ -14,6 +14,7 @@ Package {
         Dep { name: "vt", source: .Blood }
         Dep { name: "pty", source: .Blood, allow_ffi: true }
         Dep { name: "svg", source: .Blood }
+        Dep { name: "image", source: .Blood }
     ]
     grants: [
         Grant { via: ["ui.terminal", "http"], source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
@@ -23,8 +24,11 @@ Package {
     ]
     // Subsistema GUI: la app abre sin ventana de consola.
     ffi: Ffi {
-        symbols: ["FindWindowExW", "GetWindowThreadProcessId", "GetCurrentProcessId", "DwmSetWindowAttribute", "SetConsoleCtrlHandler", "GetDpiForWindow", "blood_win_set_titlebar", "vein_check_start", "vein_check_state", "vein_check_version", "vein_update_start", "vein_update_state", "vein_update_relaunch", "vein_handoff_wait", "vein_handoff_size", "vein_handoff_read", "vein_handoff_send", "vein_handoff_close"]
-        windows: Link { c_sources: ["native/conpty_win.c", "native/warm_win.c", "native/update_win.c", "native/handoff_win.c"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
+        symbols: ["FindWindowExW", "GetWindowThreadProcessId", "GetCurrentProcessId", "DwmSetWindowAttribute", "SetConsoleCtrlHandler", "GetDpiForWindow", "blood_win_set_titlebar", "vein_check_start", "vein_check_state", "vein_check_version", "vein_update_start", "vein_update_state", "vein_update_relaunch", "vein_handoff_wait", "vein_handoff_size", "vein_handoff_read", "vein_handoff_send", "vein_handoff_close", "vein_ftp_*", "vein_fonts", "vein_compact_bar", "vein_secret_*", "vein_ask", "vein_quit_ssh", "vein_hold_letters", "vein_drop_*", "vein_drag_*"]
+        common: Link { c_sources: ["native/ftp_curl.c"] }
+        macos: Link { c_sources: ["native/system_mac.m"], c_flags: ["-fobjc-arc"], libs: ["curl"], frameworks: ["AppKit", "CoreText", "UniformTypeIdentifiers"] }
+        linux: Link { c_sources: ["native/system_linux.c"], libs: ["curl"] }
+        windows: Link { c_sources: ["native/conpty_win.c", "native/warm_win.c", "native/update_win.c", "native/handoff_win.c", "native/system_win.c"], libs: ["gdi32", "user32", "advapi32", "ole32", "shell32"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
     }
     windows: Windows {
         icon: "brand/vein.ico"
