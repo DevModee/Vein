@@ -161,9 +161,9 @@ The Claude, OpenAI, Gemini and opencode logos come from [Lobe Icons](https://git
 
 On Windows, `conpty.dll`, `OpenConsole.exe` and `OpenConsoleProxy.dll` come from [Windows Terminal](https://github.com/microsoft/terminal) (MIT, see `native/conpty-LICENSE.txt`). The build extracts only the COM proxy from Microsoft's portable ZIP. Vein implements [ITerminalHandoff3](https://github.com/microsoft/terminal/blob/main/src/host/proxy/ITerminalHandoff.idl).
 
-## Support development
-
-If you use Vein in your daily workflow, you can [support its development on Patreon](https://www.patreon.com/devmatias).
+<p align="center">
+  <a href="https://www.patreon.com/devmatias"><img src="https://raw.githubusercontent.com/DevModee/DevModee/main/assets/cards/patreon-en.png" width="480" alt="Support my work on Patreon"></a>
+</p>
 
 ## License
 
