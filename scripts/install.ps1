@@ -116,11 +116,20 @@ foreach ($f in $hostFiles) {
 }
 [void](New-Item -ItemType Directory -Force $fontsTo)
 # Fonts are in use while Vein is open, and the same file does not need another copy.
+# Copies set aside by an earlier update go once no window holds them.
+Get-ChildItem -LiteralPath $fontsTo -Filter '*.old' | Remove-Item -Force -ErrorAction SilentlyContinue
 foreach ($f in Get-ChildItem -LiteralPath $fontsFrom -File) {
     $d = Join-Path $fontsTo $f.Name
     if (-not (Test-Path -LiteralPath $d) -or (Get-Item -LiteralPath $d).Length -ne $f.Length) {
         try { Copy-Item -LiteralPath $f.FullName $d }
-        catch { Write-Warning "$($f.Name) is in use, so it was not updated." }
+        catch {
+            # An open font cannot be overwritten, but it can be moved out of the way.
+            try {
+                Rename-Item -LiteralPath $d "$($f.Name).$([guid]::NewGuid().ToString('N')).old"
+                Copy-Item -LiteralPath $f.FullName $d
+            }
+            catch { Write-Warning "$($f.Name) is in use, so it was not updated." }
+        }
     }
 }
 
