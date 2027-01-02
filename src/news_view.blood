@@ -162,13 +162,15 @@ pub fn draw_news(a: App, mut v: ui.View<Msg>, seen: f32) {
             v.row("releases", ui.Box { w: .Fill, h: .Hug, gap: 6.0, pad: ui.Insets { left: 16.0, top: 10.0, right: 16.0, bottom: 4.0 } }) { mut v =>
                 for i in 0..RELEASES.len { draw_release(a, mut v, i) }
             }
-            v.col("items", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 8.0, top: 4.0, right: 8.0, bottom: 4.0 } }) { mut v =>
+            // Al cambiar de versión o de novedad, lo que se va no puede desvanecerse encima de lo nuevo.
+            let at_once = v.style(ui.Style { transition: .Snap })
+            v.col("items", ui.Box { style: at_once, w: .Fill, h: .Hug, pad: ui.Insets { left: 8.0, top: 4.0, right: 8.0, bottom: 4.0 } }) { mut v =>
                 for i in 0..items.len() {
                     let (title, detail, _) = items[i]
                     draw_item(a, mut v, i, a.t(title), a.t(detail))
                 }
             }
-            v.row("foot", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, justify: .End, pad: ui.Insets { left: 20.0, top: 6.0, right: 16.0, bottom: 16.0 } }) { mut v =>
+            v.row("foot", ui.Box { style: at_once, w: .Fill, h: .Hug, gap: 8.0, align: .Center, justify: .End, pad: ui.Insets { left: 20.0, top: 6.0, right: 16.0, bottom: 16.0 } }) { mut v =>
                 let note = txt(mut v, a.look.faint, a.look.small, UI_REGULAR)
                 v.text("v", "Vein $APP_VERSION", note)
                 v.space()
