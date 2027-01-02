@@ -3,7 +3,7 @@ namespace vein
 
 priv const CONTENT_W: f32 = 1160.0
 priv const CLAUDE_INK: u32 = 0xD97757
-priv const GAP: f32 = 14.0
+priv const USAGE_GAP: f32 = 14.0
 
 pub fn range_days(r: u64) -> u64 { match r { 0 => 7, 1 => 30, 2 => 90, _ => 0 } }
 priv fn range_name(a: App, r: u64) -> str { a.t(match r { 0 => "7 days", 1 => "30 days", 2 => "90 days", _ => "All time" }) }
@@ -46,7 +46,7 @@ priv fn draw_head(a: App, s: Summary, mut v: ui.View<Msg>) {
         v.col("t", ui.Box { w: .Hug, h: .Hug, gap: 3.0 }) { mut v =>
             let t = txt(mut v, a.look.text, 17.0, UI_MEDIUM)
             v.text("t", a.t("Agent usage"), t)
-            let d = txt(mut v, a.look.muted, FONT_UI, UI_REGULAR)
+            let d = txt(mut v, a.look.muted, a.look.font, UI_REGULAR)
             v.text("d", a.t1("{} to today", date_text(a, s.first_day)), d)
         }
         v.space()
@@ -56,7 +56,7 @@ priv fn draw_head(a: App, s: Summary, mut v: ui.View<Msg>) {
                 let on = a.range == r
                 let st = v.style(ui.Style { radius: a.look.r_small * 0.75, bg: if on { .Some(ink(a.look.selected)) } else { .None }, hover_bg: .Some(ink(a.look.selected)) })
                 v.row_at("r", r, ui.Box { style: st, w: .Hug, h: .Fill, align: .Center, pad: ui.Insets.xy(11.0, 0.0) }) { mut v =>
-                    let c = txt(mut v, if on { a.look.text } else { a.look.muted }, FONT_UI, UI_REGULAR)
+                    let c = txt(mut v, if on { a.look.text } else { a.look.muted }, a.look.font, UI_REGULAR)
                     v.text("t", range_name(a, r), c)
                 }
                 v.on_click(.Range(r))
@@ -65,7 +65,7 @@ priv fn draw_head(a: App, s: Summary, mut v: ui.View<Msg>) {
         }
         let esc = v.style(ui.Style { radius: a.look.r_small * 0.75, bg: .Some(ink(a.look.control)), hover_bg: .Some(ink(a.look.selected)) })
         v.row("esc", ui.Box { style: esc, w: .Hug, h: .Fixed { pt: 24.0 }, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
-            let t = txt(mut v, a.look.muted, FONT_SMALL, UI_REGULAR)
+            let t = txt(mut v, a.look.muted, a.look.small, UI_REGULAR)
             v.text("t", "esc", t)
         }
         v.on_click(.Dismiss)
@@ -77,7 +77,7 @@ priv fn draw_empty(a: App, mut v: ui.View<Msg>) {
     let text: str = if !(a.usage.phase is .Done) { a.t("Reading the logs…") }
         else if a.usage.rows.len() > 0 { a.t("No activity in this period.") }
         else { a.t("There are no Claude Code or Codex logs on this computer.") }
-    let t = txt(mut v, a.look.muted, FONT_UI, UI_REGULAR)
+    let t = txt(mut v, a.look.muted, a.look.font, UI_REGULAR)
     v.row("empty", ui.Box { w: .Fill, h: .Fixed { pt: 260.0 }, align: .Center, justify: .Center }) { mut v => v.text("t", text, t) }
 }
 
@@ -96,10 +96,10 @@ priv fn draw_cards(a: App, s: Summary, mut v: ui.View<Msg>, w: f32) {
         Card { label: a.t("Active hours"), value: "${s.hours_all} h", note: a.t2("{} of {} days", "${s.active_days}", "${s.days}"), delta: change(s.hours_all, s.hours_before, a.spanish()), line: s.hours.clone() },
     ]
     let per: u64 = if w >= 820.0 { 4 } else { 2 }
-    let cw = std.f32.floor((w - GAP * (per - 1).to_f32()) / per.to_f32())
-    v.col("cards", ui.Box { w: .Fill, h: .Hug, gap: GAP }) { mut v =>
+    let cw = std.f32.floor((w - USAGE_GAP * (per - 1).to_f32()) / per.to_f32())
+    v.col("cards", ui.Box { w: .Fill, h: .Hug, gap: USAGE_GAP }) { mut v =>
         for r in 0..4 / per {
-            v.row_at("cr", r, ui.Box { w: .Fill, h: .Hug, gap: GAP }) { mut v =>
+            v.row_at("cr", r, ui.Box { w: .Fill, h: .Hug, gap: USAGE_GAP }) { mut v =>
                 for i in r * per..(r + 1) * per { draw_card(a, cards[i], mut v, i, cw) }
             }
         }
@@ -110,21 +110,21 @@ priv fn draw_card(a: App, c: Card, mut v: ui.View<Msg>, i: u64, w: f32) {
     let st = v.style(ui.Style { radius: a.look.r_small * 1.5, bg: .Some(ink(a.look.surface)) })
     v.col_at("card", i, ui.Box { style: st, w: .Fixed { pt: w }, h: .Hug, gap: 5.0, pad: ui.Insets.all(14.0) }) { mut v =>
         v.row("l", ui.Box { w: .Fill, h: .Fixed { pt: 18.0 }, align: .Center }) { mut v =>
-            let t = txt(mut v, a.look.muted, FONT_SMALL, UI_REGULAR)
+            let t = txt(mut v, a.look.muted, a.look.small, UI_REGULAR)
             v.text("t", c.label, t)
             v.space()
             if !c.delta.is_empty() {
                 let up = c.delta.starts_with("+")
                 let chip = v.style(ui.Style { radius: 9.0, bg: .Some(ink(if up { mix(a.look.surface, a.look.good, 0.18) } else { a.look.selected })) })
                 v.row("d", ui.Box { style: chip, w: .Hug, h: .Fixed { pt: 18.0 }, align: .Center, pad: ui.Insets.xy(7.0, 0.0) }) { mut v =>
-                    let d = txt(mut v, if up { a.look.good } else { a.look.muted }, FONT_SMALL, UI_REGULAR)
+                    let d = txt(mut v, if up { a.look.good } else { a.look.muted }, a.look.small, UI_REGULAR)
                     v.text("t", c.delta, d)
                 }
             }
         }
         let big = txt(mut v, a.look.text, 25.0, UI_MEDIUM)
         v.text("n", c.value, big)
-        let small = txt(mut v, a.look.muted, FONT_SMALL, UI_REGULAR)
+        let small = txt(mut v, a.look.muted, a.look.small, UI_REGULAR)
         v.text("s", c.note, small)
         v.spacer("g", .Fill, .Fixed { pt: 3.0 })
         columns(a, mut v, "line", c.line.view_of(), w - 28.0, 22.0, a.look.bar, false)
@@ -163,10 +163,10 @@ priv fn bar_day(a: App, s: Summary, i: u64) -> str {
 
 priv fn section(a: App, mut v: ui.View<Msg>, title: str, note: str) {
     v.row("title", ui.Box { w: .Fill, h: .Hug, align: .Center, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 4.0 } }) { mut v =>
-        let t = txt(mut v, a.look.text, FONT_UI, UI_MEDIUM)
+        let t = txt(mut v, a.look.text, a.look.font, UI_MEDIUM)
         v.text("t", title, t)
         v.space()
-        let n = txt(mut v, a.look.muted, FONT_SMALL, UI_REGULAR)
+        let n = txt(mut v, a.look.muted, a.look.small, UI_REGULAR)
         v.text("n", note, n)
     }
 }
@@ -215,7 +215,7 @@ priv fn draw_days(a: App, s: Summary, mut v: ui.View<Msg>, w: f32) {
             }
         }
         v.row("axis", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: SIDE_W, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-            let t = txt(mut v, a.look.faint, FONT_SMALL, UI_REGULAR)
+            let t = txt(mut v, a.look.faint, a.look.small, UI_REGULAR)
             v.text("a", date_text(a, s.first_day), t)
             v.space()
             v.text("m", date_text(a, s.first_day + s.days / 2), t)
@@ -227,9 +227,9 @@ priv fn draw_days(a: App, s: Summary, mut v: ui.View<Msg>, w: f32) {
 
 priv fn scale_label(a: App, mut v: ui.View<Msg>, key: str, n: str, what: str, color: u32) {
     v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
-        let c = txt(mut v, a.look.text, FONT_SMALL, UI_REGULAR)
+        let c = txt(mut v, a.look.text, a.look.small, UI_REGULAR)
         v.text("n", n, c)
-        let b = txt(mut v, color, FONT_SMALL, UI_REGULAR)
+        let b = txt(mut v, color, a.look.small, UI_REGULAR)
         v.text("w", what, b)
     }
 }
@@ -244,7 +244,7 @@ priv fn draw_heat(a: App, s: Summary, mut v: ui.View<Msg>, w: f32) {
     v.col("heat", ui.Box { w: .Fixed { pt: w }, h: .Hug, gap: 6.0 }) { mut v =>
         section(a, mut v, a.t("When they work"), a.t2("most on {} at {}", names[best / 24], "${best % 24}:00"))
         let step = (w - 28.0) / 24.0
-        let dim = txt(mut v, a.look.faint, FONT_SMALL, UI_REGULAR)
+        let dim = txt(mut v, a.look.faint, a.look.small, UI_REGULAR)
         v.col("grid", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
             for d in 0u64..7u64 {
                 v.row_at("d", d, ui.Box { w: .Fill, h: .Fixed { pt: 19.0 }, align: .Center }) { mut v =>
@@ -274,9 +274,9 @@ priv fn heat_ink(a: App, x: u64, top: u64) -> ui.Color {
 
 priv const NUM_W: f32 = 76.0
 
-priv fn number(a: App, mut v: ui.View<Msg>, key: str, text: str, color: u32) {
+priv fn number_cell(a: App, mut v: ui.View<Msg>, key: str, text: str, color: u32) {
     v.row(key, ui.Box { w: .Fixed { pt: NUM_W }, h: .Hug, justify: .End }) { mut v =>
-        let t = txt(mut v, color, FONT_UI, UI_REGULAR)
+        let t = txt(mut v, color, a.look.font, UI_REGULAR)
         v.text("t", text, t)
     }
 }
@@ -284,9 +284,9 @@ priv fn number(a: App, mut v: ui.View<Msg>, key: str, text: str, color: u32) {
 priv fn table_head(a: App, mut v: ui.View<Msg>) {
     v.row("th", ui.Box { w: .Fill, h: .Fixed { pt: 20.0 }, align: .Center }) { mut v =>
         v.space()
-        number(a, mut v, "a", a.t("input"), a.look.faint)
-        number(a, mut v, "b", a.t("output"), a.look.faint)
-        number(a, mut v, "c", a.t("replies"), a.look.faint)
+        number_cell(a, mut v, "a", a.t("input"), a.look.faint)
+        number_cell(a, mut v, "b", a.t("output"), a.look.faint)
+        number_cell(a, mut v, "c", a.t("replies"), a.look.faint)
     }
 }
 
@@ -296,16 +296,16 @@ priv fn table_row(a: App, mut v: ui.View<Msg>, i: u64, logo: Logo, name: str, t:
         let room = w - NUM_W * 3.0 - 48.0
         let name_w = std.f32.min(150.0, room * 0.6)
         v.row("n", ui.Box { w: .Fixed { pt: name_w }, h: .Hug }) { mut v =>
-            let n = txt(mut v, a.look.text, FONT_UI, UI_REGULAR)
-            v.text("t", clip(mut v, name, ui.Font.sized(FONT_UI, UI_REGULAR), name_w), n)
+            let n = txt(mut v, a.look.text, a.look.font, UI_REGULAR)
+            v.text("t", clip(mut v, name, ui.Font.sized(a.look.font, UI_REGULAR), name_w), n)
         }
         let st = v.style(ui.Style { bg: .Some(ink(if logo is .Claude { CLAUDE_INK } else { a.look.bar_alt })), radius: 3.0 })
         let full = std.f32.max(8.0, room - name_w)
         v.rect("b", ui.Box { style: st, w: .Fixed { pt: std.f32.max(3.0, full * share(t.input() + t.out, all)) }, h: .Fixed { pt: 6.0 } })
         v.space()
-        number(a, mut v, "x", a.short(t.input()), a.look.text)
-        number(a, mut v, "y", a.short(t.out), a.look.text)
-        number(a, mut v, "z", a.short(t.turns), a.look.muted)
+        number_cell(a, mut v, "x", a.short(t.input()), a.look.text)
+        number_cell(a, mut v, "y", a.short(t.out), a.look.text)
+        number_cell(a, mut v, "z", a.short(t.turns), a.look.muted)
     }
 }
 
@@ -332,7 +332,7 @@ priv fn draw_who(a: App, s: Summary, mut v: ui.View<Msg>, w: f32) {
 }
 
 priv fn draw_source(a: App, mut v: ui.View<Msg>) {
-    let t = txt(mut v, a.look.faint, FONT_SMALL, UI_REGULAR)
+    let t = txt(mut v, a.look.faint, a.look.small, UI_REGULAR)
     let text: str = if a.usage.phase is .Done { a.t("Read from ~/.claude and ~/.codex on this computer. Nothing leaves it.") }
         else if a.usage.bytes_all > 0 { a.t2("Reading {} of {} MB", "${a.usage.bytes_done / 1_000_000}", "${a.usage.bytes_all / 1_000_000}") }
         else { a.t("Looking for logs") }
