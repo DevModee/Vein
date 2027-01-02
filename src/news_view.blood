@@ -151,6 +151,7 @@ priv fn go_label(go: NewsGo) -> str {
         .Behavior | .Appearance => "Open settings",
         .Connect => "Connect",
         .Palette => "Open the palette",
+        .Resume => "Resume agent",
         .Stay => "",
     }
 }
