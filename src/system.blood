@@ -1,0 +1,66 @@
+/// Lo que Vein le pide al sistema por su cuenta y la biblioteca de ventanas no ofrece.
+namespace vein
+
+pub extern service System {
+    fn fonts(fixed: i32, mut out: [u8]) -> u64 = "vein_fonts"
+    fn compact_bar(mut lights: [f32]) = "vein_compact_bar"
+    /// Solo en macOS: que mantener una letra apretada muestre sus acentos, o que la repita.
+    pub fn hold_letters(on: i32) = "vein_hold_letters"
+    /// Dónde se aceptan archivos arrastrados, en partes de la ventana (que solo hace falta en Windows): el servidor, para los del Finder o el Explorador, y este
+    /// equipo, para los que salieron del servidor. Los bits: 1 hay algo sobre el servidor, 2 sobre este equipo, 4 se soltó ahí,
+    /// 8 sigue el arrastre propio. El resto, cuántos bytes esperan.
+    pub fn drop_zone(window: u64, zone: [f32]) -> i64 = "vein_drop_zone"
+    /// Las rutas que se soltaron, cada una terminada en cero.
+    pub fn drop_take(mut out: [u8]) -> u64 = "vein_drop_take"
+    /// Solo en macOS: arrastrar cosas del servidor hacia otra app. Ver `FileDrag.offer`.
+    pub fn drag_out(data: [u8]) -> i32 = "vein_drag_out"
+    /// Si el mouse ya no está sobre la ventana.
+    pub fn drag_left() -> i32 = "vein_drag_left"
+    /// Lo que se soltó afuera y hay que bajar: cuántos bytes esperan, los pedidos, y el aviso de que uno terminó.
+    pub fn drag_waiting() -> i64 = "vein_drag_waiting"
+    pub fn drag_take(mut out: [u8]) -> u64 = "vein_drag_take"
+    pub fn drag_done(id: i64, ok: i32) = "vein_drag_done"
+    /// Solo en Windows: el Administrador de credenciales, la consola de ssh y cortar al ssh que nos llamó.
+    fn secret_put(key: [u8], value: [u8]) -> i32 = "vein_secret_put"
+    fn secret_get(key: [u8], mut out: [u8]) -> i64 = "vein_secret_get"
+    fn secret_drop(key: [u8]) = "vein_secret_drop"
+    fn ask(prompt: [u8], show: i32, mut out: [u8]) -> i64 = "vein_ask"
+    fn quit_ssh() -> i32 = "vein_quit_ssh"
+}
+
+/// Familias instaladas, por orden alfabético y sin repetir. Vacío si el sistema no las sabe listar.
+pub fn system_fonts(fixed: bool) -> Vec<str> needs { System } {
+    let buf: Vec<u8> = []
+    for _ in 0..65536u64 { buf.push(0) }
+    let n = std.num.min(System.fonts(if fixed { 1i32 } else { 0i32 }, mut buf), buf.len())
+    font_names(std.text.from_utf8_lossy(buf[0..n]))
+}
+
+/// Deja la barra de macOS a la altura de las pestañas. Da el centro de sus tres botones y dónde terminan, o lo habitual si no se sabe.
+pub fn place_lights() -> (f32, f32) needs { System } {
+    let at: [f32; 2] = [0.0, 0.0]
+    System.compact_bar(mut at)
+    if at[0] < 8.0 || at[0] > 40.0 || at[1] < 40.0 || at[1] > 120.0 { return (LIGHTS_Y, LIGHTS_END) }
+    (at[0], at[1])
+}
+
+/// Una familia por línea.
+pub fn font_names(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in text.split("\n") {
+        let name: str = l.trim().clone()
+        if name.is_empty() || out.contains(name) { continue }
+        // Van llegando casi ordenadas: se busca el lugar desde el final.
+        let at = out.len()
+        while at > 0 && out[at - 1].lower() > name.lower() { at -= 1 }
+        let _ = try out.insert(at, name)
+    }
+    out
+}
+
+/// Lo que macOS manda al elegir un acento: cuántas letras hay que borrar antes, y el texto. Ver `insert_text` en `system_mac.m`.
+pub fn split_erase(ime: str) -> (u64, str) {
+    let n = 0u64
+    while n < ime.len() && ime.byte(n) == 127 { n += 1 }
+    (n, ime[n..ime.len()].clone())
+}
