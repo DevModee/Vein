@@ -26,6 +26,8 @@ pub fn on_event(mut a: App, mut r: Rig, ev: ui.engine.HostEvent, ime: str) needs
         a.focused = k == ui.engine.EV_FOCUS
         r.grab = .None
         r.drag = .None
+        // Cambiar de app con algo del servidor en la mano es para soltarlo ahí.
+        if a.file_drag is .Some(d) && !d.out && !hand_over(mut a) { a.file_drag = .None; a.dirty = true }
         if a.focus_ix() is .Some(i) { let _ = to_input(a, mut r, i, ev, ui.Rect.new(0.0, 0.0, 1.0, 1.0), "") }
         if a.focused && a.active < a.veins.len() {
             for id in a.veins[a.active].tree.leaves() {
@@ -42,16 +44,30 @@ pub fn on_event(mut a: App, mut r: Rig, ev: ui.engine.HostEvent, ime: str) needs
         return
     }
     if k == ui.engine.EV_SCROLL { on_scroll(mut a, mut r, ev); return }
+    if k == ui.engine.EV_COMMIT {
+        let (erase, text) = split_erase(ime)
+        if erase > 0 {
+            for _ in 0..erase { on_event(mut a, mut r, ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 0, a: ui.engine.HOST_KEY_BACKSPACE, b: 51, ..ev }, "") }
+            if !text.is_empty() { on_event(mut a, mut r, ev, text) }
+            return
+        }
+    }
+    if k == ui.engine.EV_KEY && a.file_drag is .Some(d) && d.on {
+        // Mientras se arrastra no se escribe, y Esc lo cancela.
+        if ev.a == ui.engine.HOST_KEY_ESCAPE { a.file_drag = .None; a.dirty = true }
+        return
+    }
     if k == ui.engine.EV_KEY && on_shortcut(mut a, mut r, ev) { return }
     if k == ui.engine.EV_KEY || k == ui.engine.EV_TEXT || k == ui.engine.EV_COMMIT || k == ui.engine.EV_PREEDIT || k == ui.engine.EV_KEY_UP {
         if a.overlay.shown() || a.find is .Some(_) {
             if k != ui.engine.EV_KEY_UP { on_field(mut a, mut r, ev, ime) }
             return
         }
+        if a.cmd_typing() { if k != ui.engine.EV_KEY_UP { cmd_key(mut a, mut r, ev, ime) }; return }
         to_pane(mut a, mut r, ev, ime)
         return
     }
-    if k == ui.engine.EV_MODS && !a.overlay.shown() { to_pane(mut a, mut r, ev, ime) }
+    if k == ui.engine.EV_MODS && !a.overlay.shown() && !a.cmd_typing() { to_pane(mut a, mut r, ev, ime) }
 }
 
 /// Vuelve a medir la letra cuando cambia el tamaño o la escala de la pantalla.
@@ -91,10 +107,19 @@ priv fn to_input(a: App, mut r: Rig, i: u64, ev: ui.engine.HostEvent, at: ui.Rec
 
 priv fn feed_input(mut a: App, mut r: Rig, i: u64, ev: ui.engine.HostEvent, at: ui.Rect, ime: str) needs { Sys } {
     let .Some(inp) = to_input(a, mut r, i, ev, at, ime) else { return }
+    take_input(mut a, mut r, i, inp)
+}
+
+priv fn take_input(mut a: App, mut r: Rig, i: u64, inp: ui.terminal.PaneInput) needs { Sys } {
     let acts: Vec<ui.terminal.PaneAction> = []
     let id = a.panes[i].id
     if a.panes[i].state.has_pending_snapshot() { a.panes[i].state.flush_snapshot() }
+    let typed = inp is .Key(_) | .Commit { .. } | .Paste(_)
+    let full = a.panes[i].state.term.is_alt_screen()
     a.panes[i].state.handle_input(inp, a.now, mut acts)
+    // Lo que se teclea al entrar a una sesión no es parte del script.
+    if typed { for x in acts { if x is .SendBytes(b) { a.panes[i].boot.keys(b.view_of(), a.panes[i].retry.up) } } }
+    if typed && a.can_cast(i) { for x in acts { if x is .SendBytes(b) { a.tape.type_in(id, b.view_of(), full, a.now) } } }
     apply(mut a, mut r, id, move acts)
 }
 
@@ -104,27 +129,51 @@ priv fn to_pane(mut a: App, mut r: Rig, ev: ui.engine.HostEvent, ime: str) needs
         r.last_io = a.now
         let enter = ev.kind == ui.engine.EV_KEY && ev.a == ui.engine.HOST_KEY_ENTER
         if a.panes[i].act.ended {
-            if enter { close_pane(mut a, mut r, a.panes[i].id) }
+            if enter { if a.panes[i].host is .Some(_) { reconnect(mut a, mut r, i) } else { close_pane(mut a, mut r, a.panes[i].id) } }
+            else if ev.kind == ui.engine.EV_KEY && ev.a == ui.engine.HOST_KEY_ESCAPE && a.panes[i].retry.at_ns > 0 { stop_retry(mut a, i) }
             return
         }
-        a.panes[i].act.on_input()
-        a.panes[i].prompt_until = 0
-        if enter && a.panes[i].id != r.incoming && a.panes[i].shell is .PowerShell | .Pwsh && !a.panes[i].act.running {
-            if changes_directory(typed_command(a.panes[i].state.term)) {
-                a.panes[i].prompt_until = a.now + 48_000_000
-            }
+        let peers = a.peers(a.panes[i].id)
+        if !peers.is_empty() {
+            // La tecla se traduce una sola vez y cada panel la codifica según sus propios modos.
+            let .Some(inp) = to_input(a, mut r, i, ev, ui.Rect.new(0.0, 0.0, 1.0, 1.0), ime) else { return }
+            for id in peers { if a.pane_ix(id) is .Some(p) { before_key(mut a, p, enter, r.incoming); type_too(mut a, mut r, p, inp) } }
+            before_key(mut a, i, enter, r.incoming)
+            take_input(mut a, mut r, i, inp)
+            return
         }
-        // Una consola externa no tiene el prompt de Vein que marca el fin del comando.
-        if enter && a.panes[i].id != r.incoming && a.panes[i].shell.enter_starts() && !a.panes[i].act.running {
-            let typed = typed_command(a.panes[i].state.term)
-            if !typed.is_empty() {
-                a.panes[i].command = move typed
-                a.panes[i].act.begin(a.now)
-            }
-        }
-        a.dirty = true
+        before_key(mut a, i, enter, r.incoming)
     }
     feed_input(mut a, mut r, i, ev, ui.Rect.new(0.0, 0.0, 1.0, 1.0), ime)
+}
+
+/// La misma tecla en otro panel del grupo. Solo se manda lo escrito: copiar, pegar o abrir algo es del panel enfocado.
+priv fn type_too(mut a: App, mut r: Rig, i: u64, inp: ui.terminal.PaneInput) needs { Sys } {
+    let acts: Vec<ui.terminal.PaneAction> = []
+    let id = a.panes[i].id
+    if a.panes[i].state.has_pending_snapshot() { a.panes[i].state.flush_snapshot() }
+    a.panes[i].state.handle_input(inp, a.now, mut acts)
+    for x in move acts { if move x is .SendBytes(b) { a.panes[i].boot.keys(b.view_of(), a.panes[i].retry.up); send(mut r, id, b.view_of()) } }
+}
+
+/// Lo que Vein anota de un panel antes de que reciba una tecla.
+priv fn before_key(mut a: App, i: u64, enter: bool, incoming: u64) {
+    a.panes[i].act.on_input()
+    a.panes[i].prompt_until = 0
+    if enter && a.panes[i].id != incoming && a.panes[i].shell is .PowerShell | .Pwsh && !a.panes[i].act.running {
+        if changes_directory(typed_command(a.panes[i].state.term)) {
+            a.panes[i].prompt_until = a.now + 48_000_000
+        }
+    }
+    // Una consola externa no tiene el prompt de Vein que marca el fin del comando.
+    if enter && a.panes[i].id != incoming && a.panes[i].shell.enter_starts() && !a.panes[i].act.running {
+        let typed = typed_command(a.panes[i].state.term)
+        if !typed.is_empty() {
+            a.panes[i].command = move typed
+            a.panes[i].act.begin(a.now)
+        }
+    }
+    a.dirty = true
 }
 
 // Mouse
@@ -142,7 +191,12 @@ priv fn divider_at(a: App, x: f32, y: f32) -> Option<Divider> {
     .None
 }
 
-priv fn over_find(a: App, x: f32, y: f32) -> bool { if a.find_rect() is .Some(f) { inside(f, x, y) } else { false } }
+/// Sobre la búsqueda, la ventana de comandos o el cartel de un script, que tapan parte de un panel.
+priv fn over_find(a: App, x: f32, y: f32) -> bool {
+    if a.find_rect() is .Some(f) && inside(f, x, y) { return true }
+    if a.cmd_rect() is .Some(f) && inside(f, x, y) { return true }
+    if a.script_rect() is .Some(f) { inside(f, x, y) } else { false }
+}
 
 priv fn on_pointer(mut a: App, mut r: Rig, ev: ui.engine.HostEvent) needs { Sys } {
     let (x, y) = (r.px, r.py)
@@ -162,6 +216,7 @@ priv fn on_pointer(mut a: App, mut r: Rig, ev: ui.engine.HostEvent) needs { Sys 
         if ev.kind == ui.engine.EV_UP { r.grab = .None }
         return
     }
+    if drag_files(mut a, mut r, ev, button) { return }
     if !a.overlay.shown() && !over_find(a, x, y) {
         if ev.kind == ui.engine.EV_DOWN && button is .Left && divider_at(a, x, y) is .Some(d) {
             r.drag = .Some(d)
@@ -172,12 +227,133 @@ priv fn on_pointer(mut a: App, mut r: Rig, ev: ui.engine.HostEvent) needs { Sys 
             if ev.kind == ui.engine.EV_MOVE && divider_at(a, x, y) is .None { feed_input(mut a, mut r, i, ev, p.rect, "") }
         }
     }
+    if ev.kind == ui.engine.EV_DOWN { r.side_press = !(button is .Left) }
+    let had = a.pending.len()
     to_scene(mut a, mut r, ev)
+    // La escena no distingue botones del mouse: sin esto un clic derecho enviaría el comando.
+    if r.side_press && a.pending.len() > had { a.pending = side_click(a.pending.view_of(), had) }
+    if ev.kind == ui.engine.EV_UP { r.side_press = false }
     set_cursor(a, mut r)
 }
 
+/// Arrastrar filas de un panel de archivos al otro. Devuelve verdadero si el evento ya se usó.
+priv fn drag_files(mut a: App, mut r: Rig, ev: ui.engine.HostEvent, button: ui.Button) -> bool needs { Sys } {
+    let (x, y) = (r.px, r.py)
+    if ev.kind == ui.engine.EV_DOWN {
+        a.file_drag = .None
+        if a.overlay is .Files && button is .Left && a.file_row_at(x, y) is .Some((p, i)) {
+            a.file_drag = .Some(FileDrag { from: p, dir: a.files.side(p).dir.clone(), items: a.files.lift(p, i), marked: a.files.side(p).picked.contains(i), start: (x, y), at: (x, y) })
+        }
+        return false
+    }
+    let .Some(d) = a.file_drag else { return false }
+    if d.out { return true }
+    // Un cuadro que se abrió en el camino, como el de reemplazar, corta el arrastre.
+    if !(a.overlay is .Files) { a.file_drag = .None; a.dirty = true; return false }
+    if ev.kind == ui.engine.EV_UP {
+        if !d.on { a.file_drag = .None; return false }
+        let _ = a.drop_files()
+        return true
+    }
+    let now = d.clone()
+    let began = now.move_to(x, y)
+    let on = now.on
+    a.file_drag = .Some(move now)
+    if began {
+        // La escena espera que se suelte: se le dice que fue afuera, así no lo toma como un clic.
+        let had = a.pending.len()
+        if (ui.engine.HostEvent { kind: ui.engine.EV_UP, a: -16000, b: -16000, ..ev }).input(-1000.0, -1000.0) is .Some(inp) { r.scene.input_with(mut a, inp, draw, on_msg) }
+        while a.pending.len() > had { let _ = try a.pending.pop() }
+    }
+    if on {
+        a.dirty = true
+        // Mientras macOS lleva un arrastre la app no se redibuja: se le pasa recién al salir de la ventana.
+        if System.drag_left() != 0 { let _ = hand_over(mut a) }
+    }
+    on
+}
+
+/// Le pasa a macOS lo que se arrastra del servidor, para poder soltarlo en otra app. Falso si no se puede.
+priv fn hand_over(mut a: App) -> bool needs { System } {
+    let .Some(d) = a.file_drag else { return false }
+    if !d.on || d.out || !(d.from is .Remote) || !(a.overlay is .Files) || !a.files.ready { return false }
+    let data = d.offer(a.drag_host())
+    if data.is_empty() || System.drag_out(data.view_of()) == 0 { return false }
+    let now = d.clone()
+    now.out = true
+    a.file_drag = .Some(move now)
+    a.dirty = true
+    true
+}
+
+/// De qué equipo son los archivos que se ven.
+priv fn App.drag_host(a: App) -> str { if a.files.host is .Some(h) { "${h.user}@${h.host}:${h.port}" } else { "-" } }
+
+/// Lo que se arrastra con otras apps: avisa dónde se puede soltar, sube lo que llegó y baja lo que se llevaron.
+pub fn tend_drops(mut a: App, mut r: Rig) needs { Sys } {
+    if std.os.target() is .Linux { return }
+    let state = System.drop_zone(r.hwnd, a.drop_zones())
+    let (over, own) = (state & 1 != 0, state & 2 != 0)
+    if over != a.finder_over || own != a.own_over { a.finder_over = over; a.own_over = own; a.dirty = true }
+    if a.file_drag is .Some(d) && d.out && (state & 4 != 0 || state & 8 == 0) {
+        let was = d.clone()
+        a.file_drag = .None
+        a.dirty = true
+        if state & 4 != 0 && a.overlay is .Files && a.files.ready { let _ = a.files.land(was) }
+    }
+    tend_promises(mut a, mut r)
+    if state < 16 { return }
+    let buf: Vec<u8> = []
+    for _ in 0..(state / 16).to_u64() { buf.push(0) }
+    let n = std.num.min(System.drop_take(mut buf), buf.len())
+    // Entre que se soltó y ahora pudo abrirse otro cuadro o cortarse la conexión.
+    if !(a.overlay is .Files) || !a.files.ready { return }
+    r.last_io = a.now
+    for path in split_paths(buf[0..n]) {
+        let name = base_name(path)
+        let up = above(path)
+        if !plain_name(name) || up.is_empty() { a.files.skip(name, "That name is not valid", 1); continue }
+        let dir = if (try stat_real(path)).ok() is .Some(st) { st.kind is .Dir } else { false }
+        let _ = a.files.copy_items(.Local, up, [Entry { name: name.clone(), dir }])
+    }
+    a.dirty = true
+}
+
+/// Lo que se soltó en otra app: se baja con la cola de siempre, y al terminar se le avisa a quien lo espera.
+priv fn tend_promises(mut a: App, mut r: Rig) needs { Sys } {
+    let size = System.drag_waiting()
+    if size > 0 {
+        let buf: Vec<u8> = []
+        for _ in 0..size.to_u64() { buf.push(0) }
+        let n = std.num.min(System.drag_take(mut buf), buf.len())
+        let (yes, no) = a.files.fetch(split_paths(buf[0..n]), a.drag_host())
+        for p in yes { a.promises.push(Promise { id: p.id, to: p.to.clone() }) }
+        for id in no { System.drag_done(id, 0) }
+        if !no.is_empty() { toast(mut a, a.t("Not connected")) }
+        r.last_io = a.now
+        a.dirty = true
+    }
+    if a.promises.is_empty() { return }
+    let left: Vec<Promise> = []
+    for p in a.promises {
+        if a.files.owes(p.to) { left.push(Promise { id: p.id, to: p.to.clone() }); continue }
+        System.drag_done(p.id, if (try stat_real(p.to)).ok() is .Some(_) { 1 } else { 0 })
+    }
+    a.promises = move left
+}
+
+/// Lo que queda de un clic que no es el izquierdo: sobre un botón guardado lo edita, y en lo demás no hace nada.
+pub fn side_click(list: [Msg], had: u64) -> Vec<Msg> {
+    let out: Vec<Msg> = []
+    for i in 0..list.len() {
+        if i < had { out.push(list[i]) } else if list[i] is .Do(.Button(id)) { out.push(.BtnEdit(id)) } else if list[i] is .BtnEdit(_) { out.push(list[i]) }
+    }
+    out
+}
+
 priv fn on_pane_down(mut a: App, mut r: Rig, ev: ui.engine.HostEvent, p: PaneRect, i: u64, button: ui.Button) needs { Sys } {
-    if a.veins[a.active].focus != p.pane {
+    if a.veins[a.active].focus != p.pane || a.cmd.keys {
+        a.cmd.keys = false
         close_find(mut a)
         a.veins[a.active].focus = p.pane
         relayout(mut a, mut r)
@@ -201,6 +377,18 @@ priv fn on_scroll(mut a: App, mut r: Rig, ev: ui.engine.HostEvent) needs { Sys }
             return
         }
         feed_input(mut a, mut r, i, ev, p.rect, "")
+        a.dirty = true
+        return
+    }
+    if a.overlay is .Files { a.scroll_files(r.px, ev.b.to_f32() / 16.0); return }
+    if a.overlay is .Fonts(_) && a.hits.len() > 0 {
+        // La lista muestra lo que rodea a la elegida, así que la rueda la mueve.
+        a.wheel += ev.b.to_f32() / 16.0
+        let rows = std.f32.trunc(a.wheel / 18.0)
+        if rows == 0.0 { return }
+        a.wheel -= rows * 18.0
+        let n = std.f32.abs(rows).to_u64()
+        a.picked = if rows > 0.0 { a.picked - std.num.min(a.picked, n) } else { std.num.min(a.hits.len() - 1, a.picked + n) }
         a.dirty = true
         return
     }
@@ -246,15 +434,26 @@ priv fn on_shortcut(mut a: App, mut r: Rig, ev: ui.engine.HostEvent) -> bool nee
     if a.overlay.shown() {
         // Con un panel abierto solo valen los atajos de paneles; pegar va al campo de texto.
         match act {
-            .Paste => { type_text(mut a, first_line(r.sh.clipboard_read() ?? "")); return true }
+            .Paste => {
+                let text = r.sh.clipboard_read() ?? ""
+                if a.overlay is .ButtonForm && a.bform.at == 1 { type_command(mut a, text) } else { type_text(mut a, if a.overlay is .Sync { skip_paste(text) } else { first_line(text) }) }
+                return true
+            }
             .Palette => { if a.overlay is .Palette { dismiss(mut a, mut r); return true } }
             .Usage => { if a.overlay is .Usage { dismiss(mut a, mut r); return true } }
+            .Files => { if a.overlay is .Files { dismiss(mut a, mut r); return true } }
+            .Connect => { if a.overlay is .Connect { dismiss(mut a, mut r); return true } }
             .Settings => { if a.overlay is .Settings { dismiss(mut a, mut r); return true } }
             _ => return true,
         }
-        if !(a.overlay is .Palette | .Usage | .Settings) { return true }
+        if !(a.overlay is .Palette | .Usage | .Files | .Settings | .Connect) { return true }
     } else if act is .Paste && a.find is .Some(_) {
-        type_text(mut a, first_line(r.sh.clipboard_read() ?? ""))
+        let text: str = r.sh.clipboard_read() ?? ""
+        type_text(mut a, if a.overlay is .Sync { skip_paste(text) } else { first_line(text) })
+        return true
+    } else if act is .Paste && a.cmd_typing() {
+        if !a.cmd.put(r.sh.clipboard_read() ?? "") { toast(mut a, a.t("That command is too long")) }
+        a.dirty = true
         return true
     }
     run(mut a, mut r, act)
@@ -266,15 +465,40 @@ priv fn first_line(s: str) -> str {
     ""
 }
 
+/// Agrega texto al comando de un botón, con sus renglones.
+priv fn type_command(mut a: App, text: str) {
+    let add = clean_command(text)
+    if a.bform.vals[1].len() + add.len() > COMMAND_MAX { toast(mut a, a.t("That command is too long")); return }
+    a.bform.vals[1].push(add)
+    a.dirty = true
+}
+
 priv fn type_text(mut a: App, text: str) {
+    if a.overlay is .ScriptSay || a.script_fresh() { return }
+    if a.overlay is .ButtonForm && a.bform.at == 1 { type_command(mut a, text); return }
     let add: str = ""
     for c in text.chars() { if c >= 32 && c != 127 { add.push(std.text.from_scalar(c)) } }
     if add.is_empty() { return }
     a.dirty = true
     if a.overlay.shown() {
         if a.overlay is .Settings && a.field is .None { return }
-        if a.query.len() + add.len() > 200 { return }
+        let len = if a.overlay is .HostForm { a.form.vals[a.form.at].len() } else if a.overlay is .ButtonForm { a.bform.vals[a.bform.at].len() } else { a.query.len() }
+        if len + add.len() > (if a.overlay is .Sync { SKIP_MAX } else { 400 }) { if a.overlay is .Sync { toast(mut a, a.t("That is too long")) }; return }
+        if a.overlay is .HostForm { a.form.vals[a.form.at].push(add); return }
+        if a.overlay is .ButtonForm { a.bform.vals[a.bform.at].push(add); return }
+        if a.overlay is .Files { return }
+        if a.overlay is .Modes { .. } {
+            for c in add.chars() {
+                if c < '0' || c > '7' { continue }
+                // Con los tres puestos se empieza otro número.
+                if a.query.len() >= 3 { a.query = "" }
+                a.query.push(std.text.from_scalar(c))
+            }
+            a.modes.typed(a.query)
+            return
+        }
         a.query.push(add)
+        if a.overlay is .Sync { a.files.drop_plan() }
         a.picked = 0
         a.refresh_hits()
         return
@@ -307,25 +531,61 @@ priv fn on_field(mut a: App, mut r: Rig, ev: ui.engine.HostEvent, ime: str) need
         if ev.b > 0 { type_text(mut a, std.text.from_scalar(ev.b.to_u32())) }
         return
     }
+    // Un cuadro recién aparecido: esa tecla iba a la terminal.
+    if a.script_fresh() { return }
     let m = ui.terminal.mods_from_host(ev.mods)
     let key = ev.a
-    let text: str = if a.overlay.shown() { a.query.clone() } else if a.find is .Some(q) { q.clone() } else { "" }
+    let text: str = if a.overlay is .HostForm { a.form.vals[a.form.at].clone() } else if a.overlay is .ButtonForm { a.bform.vals[a.bform.at].clone() } else if a.overlay.shown() { a.query.clone() } else if a.find is .Some(q) { q.clone() } else { "" }
     if key == ui.engine.HOST_KEY_ESCAPE {
         if a.field is .Some(_) { a.field = .None; a.query = ""; a.dirty = true } else { dismiss(mut a, mut r) }
         return
     }
+    if a.overlay is .News {
+        if key == ui.engine.HOST_KEY_ENTER { news_go(mut a, mut r) }
+        else if key == ui.engine.HOST_KEY_DOWN || key == ui.engine.HOST_KEY_TAB && !m.shift { a.news_step(1) }
+        else if key == ui.engine.HOST_KEY_UP || key == ui.engine.HOST_KEY_TAB { a.news_step(-1) }
+        else if key == ui.engine.HOST_KEY_LEFT && a.news.release > 0 { a.show_release(a.news.release - 1) }
+        else if key == ui.engine.HOST_KEY_RIGHT { a.show_release(a.news.release + 1) }
+        return
+    }
     if key == ui.engine.HOST_KEY_SPACE { type_text(mut a, " "); return }
     if key == ui.engine.HOST_KEY_ENTER {
+        if m.shift && a.overlay is .ButtonForm && a.bform.at == 1 { type_command(mut a, "\n"); return }
         if a.overlay.shown() { accept(mut a, mut r) } else { find_step(mut a, if m.shift { 1 } else { -1 }) }
         return
     }
     if key == ui.engine.HOST_KEY_BACKSPACE {
         let next: str = if m.ctrl || m.super_key { "" } else { drop_last(text) }
-        if a.overlay.shown() { a.query = move next; a.picked = 0; a.refresh_hits(); a.dirty = true } else { set_find(mut a, next) }
+        if a.overlay is .HostForm { a.form.vals[a.form.at] = move next; a.dirty = true } else if a.overlay is .ButtonForm { a.bform.vals[a.bform.at] = move next; a.dirty = true } else if a.overlay.shown() {
+            // Lo que se está mostrando era para lo que decía antes.
+            if a.overlay is .Sync && next != a.query { a.files.drop_plan() }
+            a.query = move next
+            if a.overlay is .Modes { .. } { a.modes.typed(a.query) }
+            a.picked = 0
+            a.refresh_hits()
+            a.dirty = true
+        } else { set_find(mut a, next) }
         return
     }
     let step: i64 = if key == ui.engine.HOST_KEY_DOWN || key == ui.engine.HOST_KEY_TAB && !m.shift { 1 } else if key == ui.engine.HOST_KEY_UP || key == ui.engine.HOST_KEY_TAB { -1 } else { 0 }
     if step == 0 { return }
+    if a.overlay is .ScriptPrompt { return }
+    if a.overlay is .ScriptSay {
+        let n: u64 = if a.script.asked is .Some(q) { say_buttons(q.kind).len() } else { 1 }
+        a.picked = if step > 0 { (a.picked + 1) % n } else { (a.picked + n - 1) % n }
+        a.dirty = true
+        return
+    }
+    if a.overlay is .HostForm {
+        let list = a.form.fields()
+        let n = list.len()
+        let at: u64 = 0
+        for i in 0..n { if list[i] == a.form.at { at = i } }
+        a.form.at = list[if step > 0 { (at + 1) % n } else { (at + n - 1) % n }]
+        a.dirty = true
+        return
+    }
+    if a.overlay is .ButtonForm { a.bform.at = if a.bform.at != 0 { 0 } else if a.bform.runs { 2 } else { 1 }; a.dirty = true; return }
     if a.overlay is .Folder && key == ui.engine.HOST_KEY_TAB && a.picked < a.dirs.len() {
         // Tab entra en la carpeta elegida.
         let sep = if std.os.windows() { "\\" } else { "/" }
@@ -335,7 +595,7 @@ priv fn on_field(mut a: App, mut r: Rig, ev: ui.engine.HostEvent, ime: str) need
         a.dirty = true
         return
     }
-    if a.overlay is .Palette | .Closed | .Folder && a.hits.len() > 0 {
+    if a.overlay is .Palette | .Closed | .Folder | .Connect | .Fonts(_) && a.hits.len() > 0 {
         let n = a.hits.len()
         a.picked = if step > 0 { (a.picked + 1) % n } else { (a.picked + n - 1) % n }
         a.dirty = true
@@ -398,28 +658,55 @@ priv fn jump_prompt(mut a: App, mut r: Rig, by: i64) needs { Sys } {
 pub fn dismiss(mut a: App, mut r: Rig) needs { Sys } {
     a.field = .None
     a.capture = .None
-    if a.overlay.shown() { a.overlay = .None; a.query = "" } else { close_find(mut a) }
+    // Los cuadros que salen de la vista de archivos vuelven a ella.
+    let back = a.overlay.from_files()
+    if a.overlay is .Share { drop_shot(mut a, mut r) }
+    if a.overlay is .ScriptSay | .ScriptPrompt { let no = a.script_escape(); answer_script(mut a, mut r, move no); return }
+    if a.overlay is .Replace { settle_clash(mut a, false, false) }
+    if a.overlay is .Sync { a.files.drop_plan() }
+    if back { a.overlay = .Files; a.query = "" } else if a.overlay.from_settings() { a.overlay = .Settings; a.query = ""; a.picked = 0 } else if a.overlay.shown() { a.overlay = .None; a.query = "" } else { close_find(mut a) }
     relayout(mut a, mut r)
 }
 
 priv fn accept(mut a: App, mut r: Rig) needs { Sys } {
+    if a.overlay is .Files { return }
     if a.overlay is .Usage { dismiss(mut a, mut r); return }
+    if a.overlay is .ScriptSay {
+        let n: u64 = 1
+        if a.script.asked is .Some(q) { let list = say_buttons(q.kind); if a.picked < list.len() { n = list[a.picked].0 } }
+        answer_script(mut a, mut r, ScriptReply { n })
+        return
+    }
+    // Sin recortar: puede ser una contraseña con espacios.
+    if a.overlay is .ScriptPrompt { let said = a.query.clone(); answer_script(mut a, mut r, ScriptReply { data: move said }); return }
+    if a.overlay is .Sync { if a.files.plan is .Some(_) { a.files.accept_plan(); a.query = ""; a.overlay = .Files; relayout(mut a, mut r) }; return }
+    if a.overlay is .Modes { .. } && !a.modes.ready() { return }
+    if a.overlay is .HostForm { save_form(mut a, mut r); return }
+    if a.overlay is .ButtonForm { save_button(mut a, mut r); return }
+    if a.overlay is .ScriptName { save_tape(mut a, mut r); return }
     if a.overlay is .Settings { commit_field(mut a, mut r); return }
+    if a.overlay is .Fonts(o) { pick_font(mut a, mut r, o); return }
     let was = move a.overlay
     a.overlay = .None
     let typed: str = a.query.trim().clone()
     a.query = ""
     match move was {
-        .Palette | .Closed | .Folder => {
+        .Palette | .Closed | .Folder | .Connect => {
             if a.picked < a.hits.len() {
                 match a.hits[a.picked] {
                     .Closed(c) => reopen(mut a, mut r, c),
                     .Dir(d) => new_vein(mut a, mut r, a.start_shell() ?? a.shells[0].shell, a.dirs[d].clone()),
                     .Command(c) => run(mut a, mut r, a.commands[c].action),
                     .Vein(n) => go_vein(mut a, mut r, n),
+                    .Host(n) => connect(mut a, mut r, a.hosts[n].clone()),
+                    .Alias(n) => connect(mut a, mut r, Host { id: 0, name: a.aliases[n].clone(), host: a.aliases[n].clone() }),
+                    .Font(_) => {}
+                    .Typed => { if parse_target(typed) is .Some(h) { connect(mut a, mut r, h) } }
                 }
             }
         }
+        .Share => copy_shot(mut a, mut r),
+        .News => {}
         .Rename(id) => { if a.vein_ix(id) is .Some(v) { a.veins[v].name = move typed } }
         .Paste { text, .. } => paste_now(mut a, mut r, text),
         .ClosePane { pane, .. } => close_pane(mut a, mut r, pane),
@@ -427,7 +714,16 @@ priv fn accept(mut a: App, mut r: Rig) needs { Sys } {
         .Quit(_) => r.quit = true,
         .Restart(_) => { r.restart = true; r.quit = true }
         .Reset => { a.prefs = Prefs {}; save_prefs(mut a, mut r); open_settings(mut a, mut r) }
-        .None | .Usage | .Settings => {}
+        .DropHost { id, .. } => { if a.host_ix(id) is .Some(i) { let h = a.hosts[i].clone(); let _ = try a.hosts.remove(i); drop_secret(a, h); keep_skip(mut a, id, ""); keep_hosts(mut a, r) } }
+        .AskButton(id) => press_now(mut a, mut r, id),
+        .DropButton(id) => drop_button(mut a, mut r, id),
+        .NewFolder(p) => { a.overlay = .Files; make_folder(mut a, p, typed) }
+        .Replace => { a.overlay = .Files; settle_clash(mut a, true, false) }
+        .Retitle { place, path } => { a.overlay = .Files; rename_file(mut a, place, path, typed) }
+        .Import { hosts, .. } => { add_hosts(mut a, r, hosts); dismiss(mut a, mut r) }
+        .Modes { place, paths } => { a.overlay = .Files; apply_modes(mut a, place, paths) }
+        .Erase { place, paths } => { a.overlay = .Files; erase_files(mut a, place, paths) }
+        .None | .Usage | .Files | .Sync | .HostForm | .ButtonForm | .Settings | .ScriptSay | .ScriptPrompt | .ScriptName | .Fonts(_) => {}
     }
     relayout(mut a, mut r)
 }
@@ -435,6 +731,8 @@ priv fn accept(mut a: App, mut r: Rig) needs { Sys } {
 priv fn busy_veins(a: App) -> u64 {
     let n: u64 = 0
     for v in a.veins { if running_in(a, v.tree.leaves().view_of()) is .Some(_) { n += 1 } }
+    if a.files.copies() > 0 { n += 1 }
+    if a.script.on || a.tape.on { n += 1 }
     n
 }
 
@@ -475,6 +773,83 @@ pub fn on_pending(mut a: App, mut r: Rig) needs { Sys } {
             .Show(f) => { a.filter = f; a.dirty = true }
             .Launch(k) => launch(mut a, mut r, k),
             .Range(n) => { a.range = n; a.dirty = true }
+            .HostOpen(id) => { if a.host_ix(id) is .Some(i) { connect(mut a, mut r, a.hosts[i].clone()) } }
+            .HostFiles(id) => { if a.host_ix(id) is .Some(i) { open_files(mut a, mut r, a.hosts[i].clone(), "") } }
+            .HostEdit(id) => { if a.host_ix(id) is .Some(i) { a.form = form_of(a.hosts[i]); a.form.ports = serial_ports(); a.refresh_scripts(); a.overlay = .HostForm; relayout(mut a, mut r) } }
+            .HostDrop(id) => { if a.host_ix(id) is .Some(i) { a.overlay = .DropHost { id, name: a.hosts[i].title() }; relayout(mut a, mut r) } }
+            .FormKind(k) => { a.form.kind = KINDS[k].clone(); a.form.at = if KINDS[k] == "serial" { DEVICE } else { 2 }; a.dirty = true }
+            .FormTls(k) => { a.form.tls = TLSES[k].clone(); a.dirty = true }
+            .FormFlow(k) => { a.form.flow = FLOWS[k].clone(); a.dirty = true }
+            .FormPort(k) => { if k < a.form.ports.len() { a.form.vals[DEVICE] = a.form.ports[k].clone(); a.dirty = true } }
+            .FormScript(i) => { if i < a.scripts.len() { a.form.vals[ON_CONNECT] = a.scripts[i].name.clone(); a.dirty = true } }
+            .FormPage(more) => { a.form.more = more; a.form.at = a.form.fields()[0]; a.dirty = true }
+            .FormLog => { a.form.log_on = !a.form.log_on; a.form.at = if a.form.log_on { LOG_NAME } else { LINES }; a.dirty = true }
+            .FormStamp => { a.form.stamp = !a.form.stamp; a.dirty = true }
+            .FormDaily => { a.form.log_daily = !a.form.log_daily; a.dirty = true }
+            .FormRaw => { a.form.log_raw = !a.form.log_raw; a.dirty = true }
+            .FormForget => { a.form.kept = false; a.form.vals[PASSWORD] = ""; a.dirty = true }
+            .BtnAt(n) => { a.bform.at = n; a.dirty = true }
+            .BtnKind(on) => { a.refresh_scripts(); a.bform.runs = on; a.bform.at = if on { 2 } else { 1 }; a.dirty = true }
+            .BtnScript(i) => { if i < a.scripts.len() { a.bform.vals[2] = a.scripts[i].name.clone(); a.dirty = true } }
+            .BtnEnter => { a.bform.enter = !a.bform.enter; a.dirty = true }
+            .BtnAsk => { a.bform.ask = !a.bform.ask; a.dirty = true }
+            .BtnEdit(id) => { if a.button_ix(id) is .Some(i) { close_find(mut a); a.refresh_scripts(); a.bform = button_form(a.buttons[i]); a.overlay = .ButtonForm; relayout(mut a, mut r) } }
+            .CmdFocus => { close_find(mut a); a.cmd.keys = true; relayout(mut a, mut r) }
+            .CmdAll => { a.cmd.all = !a.cmd.all; a.dirty = true }
+            .CmdSend => cmd_enter(mut a, mut r),
+            .CmdHide => cmd_hide(mut a, mut r),
+            .BtnMode => { a.bar_edit = !a.bar_edit; a.dirty = true }
+            .BtnMove(by) => move_button(mut a, r, a.bform.id, by),
+            .BtnDrop => { a.overlay = .DropButton(a.bform.id); a.dirty = true }
+            .ScriptButton(i) => { if a.overlay is .ScriptSay { a.picked = i; accept(mut a, mut r) } }
+            .BtnMore => { run(mut a, mut r, .Palette); a.query = a.t1("Button: {}", "").trim().clone(); a.refresh_hits(); a.dirty = true }
+            .FormAt(n) => { a.form.at = n; a.dirty = true }
+            .FilePick(p, n) => pick_file(mut a, p, n),
+            .FileUp(p) => parent_folder(mut a, p),
+            .FileFolder(p) => { a.query = ""; a.overlay = .NewFolder(p); a.dirty = true }
+            .FileCopy(p) => { let _ = a.files.copy_from(p); a.dirty = true }
+            .FileMark(p, n) => { if n < a.files.side(p).list.len() { if p is .Local { a.files.near.toggle(n) } else { a.files.far.toggle(n) } }; a.dirty = true }
+            .FileAll(p) => { if p is .Local { a.files.near.toggle_all() } else { a.files.far.toggle_all() }; a.dirty = true }
+            .FileRename(p) => {
+                let paths = a.files.picked_paths(p)
+                if paths.len() == 1 { a.query = base_name(paths[0]); a.overlay = .Retitle { place: p, path: paths[0].clone() }; relayout(mut a, mut r) }
+            }
+            .FileErase(p) => {
+                let paths = a.files.picked_paths(p)
+                if !paths.is_empty() { a.overlay = .Erase { place: p, paths: move paths }; relayout(mut a, mut r) }
+            }
+            .FileMode(p) => {
+                let paths = a.files.mode_paths(p)
+                if !a.files.side(p).picked.is_empty() {
+                    let s = a.files.side(p)
+                    a.modes = mode_form(s.list, s.picked, p is .Remote && a.files_ftp())
+                    a.query = a.modes.octal()
+                    a.overlay = .Modes { place: p, paths: move paths }
+                    relayout(mut a, mut r)
+                }
+            }
+            .ModeFlip(bit) => { a.modes.flip(bit.to_u32()); a.query = a.modes.octal(); a.dirty = true }
+            .ModeDeep => { a.modes.deep = !a.modes.deep; a.query = a.modes.octal(); a.dirty = true }
+            .ModeScope(i) => { if i < SCOPES.len { a.modes.scope = SCOPES[i]; a.dirty = true } }
+            .ClashAll(yes) => { if a.overlay is .Replace { a.overlay = .Files; settle_clash(mut a, yes, true); relayout(mut a, mut r) } }
+            .FileReload => { if a.files.ready { a.files.trouble = "" }; reload_files(mut a) }
+            .FileTrust => trust_cert(mut a, r),
+            .FileSession => {
+                if a.files.host is .Some(h) { a.form = form_of(if a.host_ix(h.id) is .Some(i) { a.hosts[i] } else { h }); a.form.go(PASSWORD); a.form.back = true; a.overlay = .HostForm; relayout(mut a, mut r) }
+            }
+            .FileTerminal => { if a.files.host is .Some(h) { a.overlay = .None; connect(mut a, mut r, h.clone()) } }
+            .FileStop => { a.files.stop_copies(); a.dirty = true }
+            .FileResume => { if a.files.ready { a.files.resume() } else { a.files.again = true; a.files.tries = 0; reload_files(mut a) }; a.dirty = true }
+            .FileForget => { a.files.paused = []; a.files.unwiped = ""; a.files.again = false; a.files.at_ns = 0; a.dirty = true }
+            .SyncAsk => { if a.files.ready { a.files.drop_plan(); a.query = skip_of(a.skip_notes, a.files_id()); a.overlay = .Sync; relayout(mut a, mut r) } }
+            .SyncWay(up) => if a.overlay is .Sync && a.files.want is .None {
+                let skip: str = a.query.trim().clone()
+                match try skip_rules(skip) {
+                    .Err(e) => toast(mut a, a.t(e.why)),
+                    .Ok(_) => { keep_skip(mut a, a.files_id(), skip); a.files.ask_plan(up, a.home, skip); a.dirty = true }
+                }
+            },
+            .SyncWipe => { a.files.wipe = !a.files.wipe; a.dirty = true }
             .FindStep(n) => find_step(mut a, n),
             .Section(s) => show_section(mut a, s),
             .Step(o, by) => step_opt(mut a, mut r, o, by),
@@ -483,11 +858,15 @@ pub fn on_pending(mut a: App, mut r: Rig) needs { Sys } {
                 if n < list.len() { a.field = .None; a.prefs.choose(o, list[n].0); save_prefs(mut a, mut r) }
             }
             .Theme(n) => {
+                a.field = .None
                 // Un tema nuevo arranca con sus colores, sin los cambios hechos sobre el anterior.
-                let list = presets()
+                let list = a.prefs.all_themes()
                 if n < list.len() { a.prefs.theme = list[n].name.clone(); a.prefs.colors = []; save_prefs(mut a, mut r) }
             }
+            .PickFont(o) => ask_font(mut a, mut r, o),
             .Edit(f) => if a.field != .Some(f) { edit_field(mut a, f) },
+            .NewTheme => { a.prefs.add_theme(a.t("My theme")); save_prefs(mut a, mut r); show_section(mut a, .Colors); edit_field(mut a, .ThemeName) }
+            .DropTheme => { a.field = .None; a.prefs.drop_theme(); save_prefs(mut a, mut r) }
             .ClearColors => { a.field = .None; a.prefs.colors = []; save_prefs(mut a, mut r) }
             .Capture(n) => { a.field = .None; a.capture = if a.capture == .Some(n) { .None } else { .Some(n) }; a.dirty = true }
             .ResetKeys => { a.capture = .None; a.prefs.shortcuts = []; save_prefs(mut a, mut r) }
@@ -496,7 +875,30 @@ pub fn on_pending(mut a: App, mut r: Rig) needs { Sys } {
             .Accept => accept(mut a, mut r),
             .Dismiss => dismiss(mut a, mut r),
             .UpdateClick => update_click(mut a, mut r),
+            .NewsPick(i) => { a.news.picked = i; a.dirty = true }
+            .NewsRelease(n) => a.show_release(n),
+            .NewsReplay => a.replay_news(),
+            .NewsGo => news_go(mut a, mut r),
         }
+    }
+}
+
+/// Cierra las novedades y lleva a probar la elegida.
+priv fn news_go(mut a: App, mut r: Rig) needs { Sys } {
+    let items = release_items(a.news.release, std.os.windows())
+    if a.news.picked >= items.len() { return }
+    let (_, _, go) = items[a.news.picked]
+    if go == .Stay { return }
+    a.overlay = .None
+    relayout(mut a, mut r)
+    match go {
+        .Needy => run(mut a, mut r, .NextNeedy),
+        .Share => run(mut a, mut r, .ShareImage),
+        .Behavior => { run(mut a, mut r, .Settings); show_section(mut a, .Behavior) }
+        .Appearance => { run(mut a, mut r, .Settings); show_section(mut a, .Appearance) }
+        .Connect => run(mut a, mut r, .Connect),
+        .Palette => run(mut a, mut r, .Palette),
+        .Stay => {}
     }
 }
 
@@ -515,13 +917,30 @@ priv fn check_updates(mut a: App, mut r: Rig) needs { Sys } {
 /// Abre una vena con un agente. El comando se escribe cuando la shell está lista.
 priv fn launch(mut a: App, mut r: Rig, k: Kind) needs { Sys } {
     run(mut a, mut r, .NewVein)
-    if a.focus_ix() is .Some(i) { a.panes[i].launch = k.program() }
+    if a.focus_ix() is .Some(i) {
+        // Claude Code solo abre paneles si se lo pide; sin esto los compañeros corren adentro del suyo.
+        let panes = a.prefs.agent_panes && a.bridge.ready && k.program() == "claude" && a.panes[i].host is .None && !(a.panes[i].shell is .Wsl)
+        a.panes[i].launch = if panes { "claude --teammate-mode tmux" } else { k.program() }
+    }
 }
 
 priv fn reopen(mut a: App, mut r: Rig, at: u64) needs { Sys } {
     let .Some(c) = (try a.closed.remove(at)).ok() else { return }
     if open_saved(mut a, mut r, c.vein, c.panes.view_of()) { go_vein(mut a, mut r, a.veins.len() - 1) } else { toast(mut a, a.t("Could not reopen it")) }
 }
+
+/// Un puerto serie no se puede abrir dos veces: al dividirlo, al lado va una shell de este equipo.
+/// De qué sesión son los archivos: una pestaña SFTP muestra los de la suya.
+priv fn App.files_host(a: App, h: Host) -> Host {
+    if !h.sftp() { return h.clone() }
+    for x in a.hosts { if x.ssh() && "SFTP ${x.title()}" == h.name && x.address() == h.address() { return x.clone() } }
+    let s = h.clone()
+    s.kind = "ssh"
+    s.name = ""
+    s
+}
+
+pub fn side_host(h: Option<Host>) -> Option<Host> { if h is .Some(x) && x.kind != "serial" { .Some(x.clone()) } else { .None } }
 
 priv fn split(mut a: App, mut r: Rig, dir: Dir) needs { Sys } {
     let .Some(i) = a.focus_ix() else { return }
@@ -533,11 +952,53 @@ priv fn split(mut a: App, mut r: Rig, dir: Dir) needs { Sys } {
     close_find(mut a)
     let id = r.fresh_id()
     let half = if dir is .Right { ui.Rect.new(0.0, 0.0, area.w / 2.0, area.h) } else { ui.Rect.new(0.0, 0.0, area.w, area.h / 2.0) }
-    spawn_pane(mut a, mut r, id, a.panes[i].shell, a.panes[i].cwd.clone(), half)
+    spawn_pane(mut a, mut r, id, a.panes[i].shell, a.panes[i].cwd.clone(), half, side_host(a.panes[i].host))
+    a.cmd.keys = false
     begin_glide(mut a)
     let _ = a.veins[a.active].tree.split(a.veins[a.active].focus, dir, id)
     a.veins[a.active].focus = id
     relayout(mut a, mut r)
+}
+
+/// Arma la tarjeta del último comando y la muestra antes de que salga a ningún lado.
+priv fn share_image(mut a: App, mut r: Rig) needs { Sys } {
+    let .Some(i) = a.focus_ix() else { return }
+    let running = a.panes[i].act.running
+    let .Some((command, lines)) = share_lines(mut a.panes[i].state.term, running, a.home, a.prefs.preset()) else {
+        toast(mut a, a.t("There is no command to share yet"))
+        return
+    }
+    let took: str = if !running && a.panes[i].act.took_ns >= 1_000_000_000 { brief(a.panes[i].act.took_ns) } else { "" }
+    let card = ShareCard {
+        command: move command, lines: move lines, folder: shot_folder(a.panes[i].cwd, a.home, a.panes[i].host is .Some(_)), took: move took,
+        failed: !running && (a.panes[i].act.code ?? 0) != 0, look: a.prefs.preset(), face: UI_REGULAR, bold: UI_MEDIUM,
+    }
+    let .Some((png, pixels)) = render_share(mut card, r.fonts, a.prefs) else {
+        toast(mut a, a.t("The image could not be made"))
+        return
+    }
+    drop_shot(mut a, mut r)
+    let image = r.sh.upload_image(pixels.rgba.view_of(), pixels.w, pixels.h)
+    close_find(mut a)
+    a.shot = .Some(Shot { png: move png, image, w: pixels.w, h: pixels.h })
+    a.overlay = .Share
+    relayout(mut a, mut r)
+}
+
+priv fn drop_shot(mut a: App, mut r: Rig) needs { Sys } {
+    if a.shot is .Some(s) && !s.image.is_none() { r.sh.release_image(s.image) }
+    a.shot = .None
+}
+
+/// La copia al portapapeles y deja el archivo en Imágenes.
+priv fn copy_shot(mut a: App, mut r: Rig) needs { Sys } {
+    let .Some(s) = a.shot else { return }
+    let copied = try { ui.desktop.clipboard_write_png(s.png.view_of())?; true } catch { ui.desktop.Error.Unsupported | ui.desktop.Error.InvalidUrl { .. } | ui.desktop.Error.InvalidInput { .. } | ui.desktop.Error.Failed { .. } => false }
+    let path = save_shot(a.home, s.png.view_of())
+    if copied { toast(mut a, a.t(if path.is_empty() { "Image copied" } else { "Image copied and saved to Pictures/Vein" })) }
+    else if !path.is_empty() { toast(mut a, a.t1("Image saved to {}", path)) }
+    else { toast(mut a, a.t("The image could not be saved")) }
+    drop_shot(mut a, mut r)
 }
 
 priv fn open_settings(mut a: App, mut r: Rig) needs { Sys } {
@@ -574,6 +1035,14 @@ pub fn run(mut a: App, mut r: Rig, act: Action) needs { Sys } {
         .NextVein => go_vein(mut a, mut r, (a.active + 1) % a.veins.len()),
         .PrevVein => go_vein(mut a, mut r, (a.active + a.veins.len() - 1) % a.veins.len()),
         .GoVein(n) => go_vein(mut a, mut r, n),
+        .NextNeedy => {
+            let badges: Vec<Badge> = []
+            for v in a.veins { badges.push(a.vein_badge(v)) }
+            if next_needy(badges.view_of(), a.active) is .Some(n) { go_vein(mut a, mut r, n) }
+            else { toast(mut a, a.t("No vein needs you")) }
+        }
+        .ShareImage => share_image(mut a, mut r),
+        .WhatsNew => { close_find(mut a); a.open_news(false); relayout(mut a, mut r) }
         .SplitRight => split(mut a, mut r, .Right),
         .SplitDown => split(mut a, mut r, .Down),
         .Focus(side) => {
@@ -615,18 +1084,82 @@ pub fn run(mut a: App, mut r: Rig, act: Action) needs { Sys } {
         .PrevPrompt => jump_prompt(mut a, mut r, -1),
         .NextPrompt => jump_prompt(mut a, mut r, 1),
         .Sidebar => { begin_glide(mut a); a.sidebar = !a.sidebar; relayout(mut a, mut r) }
-        .Palette | .Usage | .Closed | .OpenIn => {
+        .Import => ask_import(mut a, mut r),
+        .Record => {
+            let .Some(i) = focus else { return }
+            if a.panes[i].log.on() {
+                let path = a.panes[i].log.path.clone()
+                end_log(mut a, i)
+                toast(mut a, a.t1("Saved in {}", short_path(path, a.home, 60)))
+            } else if start_log(mut a, i) is .Some(path) { toast(mut a, a.t1("Recording in {}", short_path(path, a.home, 60))) }
+        }
+        .OpenLogs => {
+            if !usable_dir(a.log_dir()) { toast(mut a, a.t("There are no recordings yet")) } else { open_folder(mut a, a.log_dir()) }
+        }
+        .CastTab | .CastSsh | .CastStop => {
+            let group: Vec<u64> = []
+            if a.cast.is_empty() && !(act is .CastStop) {
+                if act is .CastTab { group = a.veins[a.active].tree.leaves() }
+                else { for p in a.panes { if p.host is .Some(h) && h.ssh() && !p.act.ended { group.push(p.id) } } }
+                if group.len() < 2 { toast(mut a, a.t(if act is .CastTab { "This vein has only one pane" } else { "There are not two SSH sessions open" })); return }
+            }
+            a.cast = move group
+            relayout(mut a, mut r)
+        }
+        .CastMark => {
+            let .Some(i) = focus else { return }
+            let id = a.panes[i].id
+            let keep: Vec<u64> = []
+            for x in a.cast { if x != id { keep.push(x) } }
+            if keep.len() == a.cast.len() { keep.push(id) }
+            a.cast = move keep
+            relayout(mut a, mut r)
+        }
+        .Break => {
+            if focus is .Some(i) && a.panes[i].host is .Some(h) && !h.ssh() && !h.sftp() && a.can_cast(i) { send(mut r, a.panes[i].id, std.bytes.of_str(LINE_BREAK).view_of()); toast(mut a, a.t("Break sent")) }
+            else { toast(mut a, a.t("Only an open telnet or serial session can send it")) }
+        }
+        .Button(id) => press(mut a, mut r, id),
+        .Script(id) => run_script(mut a, mut r, id),
+        .ScriptPick => {
+            a.refresh_scripts()
+            if a.scripts.is_empty() { toast(mut a, a.t("There are no scripts yet: put .py files in that folder")); open_scripts(mut a); return }
+            run(mut a, mut r, .Palette)
+            a.query = a.t1("Script: {}", "").trim().clone()
+            a.refresh_hits()
+        }
+        .ScriptStop => stop_script(mut a),
+        .OpenScripts => open_scripts(mut a),
+        .Tape => toggle_tape(mut a, mut r),
+        .TapeDrop => { if a.tape.on { drop_tape(mut a) } },
+        .NewButton => { close_find(mut a); a.bform = ButtonForm {}; a.overlay = .ButtonForm; relayout(mut a, mut r) }
+        .ButtonBar => {
+            if a.buttons.is_empty() { run(mut a, mut r, .NewButton); return }
+            a.prefs.button_bar = !a.prefs.button_bar
+            save_prefs(mut a, mut r)
+        }
+        .CmdWindow => cmd_toggle(mut a, mut r),
+        .NewHost => { close_find(mut a); a.form = HostForm {}; a.form.ports = serial_ports(); a.refresh_scripts(); a.overlay = .HostForm; relayout(mut a, mut r) }
+        .Files => {
+            // Los del panel enfocado; si es local, los últimos que se vieron.
+            if focus is .Some(i) && a.panes[i].host is .Some(h) && !h.ssh() && !h.sftp() { toast(mut a, a.t("Only SSH and FTP sessions have file transfer")) }
+            else if focus is .Some(i) && a.panes[i].host is .Some(h) { open_files(mut a, mut r, a.files_host(h), a.panes[i].far_dir.clone()) }
+            else if a.files.host is .Some(h) { open_files(mut a, mut r, h.clone(), "") }
+            else { toast(mut a, a.t("Open a session first")); run(mut a, mut r, .Connect) }
+        }
+        .Palette | .Usage | .Connect | .Closed | .OpenIn => {
             close_find(mut a)
             a.query = ""
             a.picked = 0
             a.dirs = []
             a.dirs_for = ""
+            if act is .Palette { a.refresh_scripts() }
             if act is .OpenIn {
                 let from: str = if focus is .Some(i) && !(a.panes[i].shell is .Wsl) { a.panes[i].cwd.clone() } else { a.home.clone() }
                 let sep = if std.os.windows() { "\\" } else { "/" }
                 a.query = if from.ends_with(sep) { from } else { "$from$sep" }
             }
-            a.overlay = match act { .Usage => .Usage, .Closed => .Closed, .OpenIn => .Folder, _ => .Palette }
+            a.overlay = match act { .Usage => .Usage, .Connect => .Connect, .Closed => .Closed, .OpenIn => .Folder, _ => .Palette }
             a.refresh_hits()
             relayout(mut a, mut r)
         }

@@ -15,9 +15,20 @@ priv const WARMUP_FRAMES: u64 = 140
 pub fn main() -> u8 {
     provide {
         std.sys.SystemEnv, std.sys.FsSys, std.sys.SystemFs, std.sys.SystemStdio, std.sys.SystemProcess,
-        std.sys.Clock.Live, std.os.Libc, pty.PtySys, ui.WindowHost, ui.desktop.DesktopSys, Win32, Handoff,
+        std.sys.Clock.Live, std.sys.Tty.Live, std.sys.Dns.Live, std.os.Libc, pty.PtySys, ui.WindowHost, ui.desktop.DesktopSys, Win32, Handoff, Curl, System, std.tasks.Tasks = std.tasks.PoolTasks,
     } {
-        provide { ui.desktop.Host.Live } { start(std.os.args().view_of()) }
+        provide { ui.desktop.Host.Live } {
+            // Escribirle a un ssh que ya terminó tiene que dar un error, no cerrar la aplicación.
+            std.sys.Process.ignore_sigpipe()
+            let args = std.os.args()
+            // Los agentes nos llaman `tmux` para abrir paneles.
+            if called_as_tmux((try std.sys.Process.self_path()).ok() ?? "") { return tmux_main(args.view_of(), std.sys.Env.var("VEIN_BRIDGE") ?? "") }
+            // ssh nos llama con su pregunta como único argumento.
+            if args.len() == 1 && std.sys.Env.var("VEIN_ASK") is .Some(_) { return answer_ssh(args[0]) }
+            if std.sys.Env.var("VEIN_LINE") is .Some(lang) && args.len() > 0 && args[0].starts_with("--") { return line_main(args.view_of(), lang) }
+            if std.sys.Env.var("VEIN_FTP") is .Some(key) && args.len() > 0 && args[0] == "--ftp" { return ftp_main(args.view_of(), key) }
+            start(args.view_of())
+        }
     }
 }
 
@@ -69,7 +80,7 @@ priv fn sync_bar(a: App, mut r: Rig) needs { Win32 } {
         if r.hwnd == 0 { return }
         let flat: Vec<f32> = []
         // Con un cuadro abierto, toda la barra es de Vein: un clic lo cierra. La vista de uso la deja para mover.
-        if a.overlay is .Usage | .Settings {} else if a.overlay.shown() { flat.append_move([0.0, 0.0, a.win_w, TOP_H]) } else {
+        if a.overlay is .Usage | .Files | .Settings {} else if a.overlay.shown() { flat.append_move([0.0, 0.0, a.win_w, TOP_H]) } else {
             for b in a.top_bar(.Windows).buttons() { flat.append_move([b.x, b.y, b.w, b.h]) }
         }
         if flat == r.bar { return }
@@ -116,7 +127,7 @@ priv fn folder_arg(args: [str]) -> Option<str> needs { std.sys.Fs, std.sys.FsSys
         if p.ends_with("\"") { p = p[0..p.len() - 1].clone() }
         let here = (try std.sys.cwd()).ok() ?? "."
         let full = full_path(std.path.host_flavor(), here, p)
-        let .Some(st) = (try std.sys.Fs.stat(full)).ok() else { continue }
+        let .Some(st) = (try stat_real(full)).ok() else { continue }
         if st.kind is .Dir { return .Some(full) }
     }
     .None
@@ -127,7 +138,7 @@ pub fn full_path(flavor: std.path.PathFlavor, base: str, p: str) -> str {
     std.path.normalize_in(flavor, std.path.join_in(flavor, base, p))
 }
 
-priv fn start(args: [str]) -> u8 needs { Sys, Win32, std.sys.FsSys } {
+priv fn start(args: [str]) -> u8 needs { Sys, Win32, std.sys.FsSys, std.tasks.Tasks } {
     allow_ctrl_c()
     let home = home_dir()
     let data = data_dir(home)
@@ -148,6 +159,8 @@ priv fn start(args: [str]) -> u8 needs { Sys, Win32, std.sys.FsSys } {
     let lock = (try std.sys.Fs.try_lock_path(session)).ok() ?? .None
     match move lock {
         .Some(l) => {
+            // Pases que quedaron de conexiones que nunca los usaron.
+            let _ = try std.sys.Fs.remove_tree(std.path.join(data, "ask"))
             let code = open_app(home, data, .None, session, can_write)
             std.sys.Fs.Lock.release(move l)
             // Recién con la sesión libre, para que la ventana nueva la tome.
@@ -164,18 +177,20 @@ priv fn finish(code: u8) -> u8 needs { Win32 } {
 }
 
 /// Abre la ventana y la atiende hasta que se cierra. Con `session` vacío no restaura ni guarda.
-priv fn open_app(home: str, data: str, folder: Option<str>, session: str, can_write: bool, incoming: i32 = 0) -> u8 needs { Sys, Win32, std.sys.FsSys } {
+priv fn open_app(home: str, data: str, folder: Option<str>, session: str, can_write: bool, incoming: i32 = 0) -> u8 needs { Sys, Win32, std.sys.FsSys, std.tasks.Tasks } {
     // Las ventanas sin sesión igual toman el tamaño y la letra de la última.
     let saved = load(std.path.join(data, "sesion.json"))
     let (w, h): (f32, f32) = if saved is .Some(s) { (clamp(s.width, 480.0, 4000.0), clamp(s.height, 320.0, 3000.0)) } else { (1180.0, 740.0) }
     let (prefs, prefs_ok) = load_prefs(prefs_path(data))
-    let look = look_for(preset_for(prefs.theme, prefs.colors.view_of()), prefs.roundness)
+    let look = look_for(prefs.preset(), prefs.roundness, prefs.ui_font_size)
 
     // Va antes de la ventana: mientras tanto otro hilo prepara la placa de video.
     let shells = detect_shells()
-    let sh = ui.Window.open(w, h, "Vein", if luma(look.bg) > 0.5 { ui.tokens.Theme.Light } else { ui.tokens.Theme.Dark }, .Standard { start_hidden: true, unified_toolbar: true, min_w_pt: 420.0, min_h_pt: 260.0 })
+    let sh = ui.Window.open(w, h, "Vein", if luma(look.bg) > 0.5 { ui.tokens.Theme.Light } else { ui.tokens.Theme.Dark }, .Standard { start_hidden: true, unified_toolbar: true, tabbed: true, min_w_pt: 420.0, min_h_pt: 260.0 })
     if !sh.is_open() { return 1 }
     let hwnd = own_window()
+    let lights = place_lights()
+    System.hold_letters(if prefs.accents { 1i32 } else { 0i32 })
     let fonts = font_dir(app_dir(home))
     // Los paquetes MSIX son de solo lectura y traen los módulos al lado de la app.
     let modules = std.path.join(app_dir(home), "modules")
@@ -195,13 +210,23 @@ priv fn open_app(home: str, data: str, folder: Option<str>, session: str, can_wr
     let font = prefs.font_size.to_f32()
     let metrics = measure(sh, faces, font, prefs)
     let applied = prefs.clone()
+    let (hosts, hosts_ok) = load_hosts(hosts_path(data))
+    // Un archivo que no se entiende se copia aparte antes de que un guardado lo pise.
+    if !hosts_ok { let _ = try std.sys.Fs.copy_file(hosts_path(data), "${hosts_path(data)}.broken") }
+    let (buttons, buttons_ok) = load_buttons(buttons_path(data))
+    if !buttons_ok { let _ = try std.sys.Fs.copy_file(buttons_path(data), "${buttons_path(data)}.broken") }
+    let aliases = config_aliases((try std.sys.Fs.read_text("$home/.ssh/config")).ok() ?? "")
+    // Antes de abrir paneles, para que ya nazcan adentro.
+    let bridge = if prefs.agent_panes { open_bridge(data) } else { Bridge {} }
     let a = App {
         veins: [], active: 0, panes: [], shells: move shells, commands: [], home: home.clone(), mac, updater,
-        prefs: move prefs, look, fonts: [], ui_fonts: [], section: .Appearance, field: .None, capture: .None,
-        update: Update {}, win_w: w, win_h: h, focused: true, sidebar: true, filter: .All, agents: [], logos: [], logo_px: 0, closed: [], dirs: [], dirs_for: "", overlay: .None, usage_last: false, glide: Glide {}, blink: BLINK_STEPS, query: "", picked: 0, hits: [],
+        prefs: move prefs, look, fonts: [], ui_fonts: [], wheel: 0.0, lights, section: .Appearance, field: .None, capture: .None,
+        update: Update {}, win_w: w, win_h: h, focused: true, sidebar: true, filter: .All, agents: [], logos: [], logo_px: 0, hosts: move hosts, buttons: move buttons, data: data.clone(), aliases: move aliases, form: HostForm {}, files: Files {}, script: Script.new(), tape: Tape.new(), scripts: list_scripts(data), closed: [], dirs: [], dirs_for: "", overlay: .None, usage_last: false, files_last: false, glide: Glide {}, blink: BLINK_STEPS, query: "", picked: 0, skip_notes: load_skips(skips_path(data)), hits: [],
         find: .None, usage: Usage {}, range: 1, today: 0, font, metrics, faces, now: std.sys.Clock.now(),
-        toast: "", toast_until: 0, pending: [], dirty: true,
+        toast: "", toast_until: 0, pending: [], dirty: true, bridge: move bridge,
     }
+    a.cmd.shown = a.prefs.command_window
+    a.cmd.room = a.cmd.shown
     a.load_commands()
     let scene = ui.Scene.open<Msg>(1024, w, h)
     scene.prefer(.Full)
@@ -220,7 +245,11 @@ priv fn open_app(home: str, data: str, folder: Option<str>, session: str, can_wr
     if a.veins.is_empty() { new_vein(mut a, mut r, a.start_shell() ?? a.shells[0].shell, a.start_folder()) }
     if !can_write { toast(mut a, a.t1("Cannot write to {}: nothing will be saved", data)) }
     else if !prefs_ok { toast(mut a, a.t("settings.json is broken: using the defaults")) }
-    loop_until_quit(mut a, mut r, session)
+    else if !hosts_ok { toast(mut a, a.t("hosts.json has errors: a copy was kept as hosts.json.broken")) }
+    else if !buttons_ok { toast(mut a, a.t("buttons.json has errors: a copy was kept as buttons.json.broken")) }
+    // Solo la ventana dueña de la sesión anuncia la versión nueva.
+    if !session.is_empty() && incoming == 0 && a.overlay is .None { welcome_news(mut a, saved is .Some(_), can_write) }
+    run_with_files(mut a, mut r, session)
     let restart = r.restart
     let Rig { sh: win, scene: sc, links, .. } = move r
     for l in move links { let Link { tty, .. } = move l; let _ = tty.kill_and_close() }
@@ -230,12 +259,6 @@ priv fn open_app(home: str, data: str, folder: Option<str>, session: str, can_wr
 }
 
 priv fn clamp(v: f64, lo: f32, hi: f32) -> f32 { std.f32.max(lo, std.f32.min(hi, v.to_f32())) }
-
-/// Algo en pantalla se mueve solo: hay que redibujar aunque no haya eventos.
-priv fn spinning(a: App) -> bool {
-    for p in a.panes { if p.act.pulse(a.now) is .Working { return true } }
-    false
-}
 
 /// Pasa al estado de la actualización lo que informa Windows y hace lo que pida.
 priv fn sync_update(mut a: App) needs { Win32 } {
@@ -254,13 +277,71 @@ priv fn sync_update(mut a: App) needs { Win32 } {
     }
 }
 
+/// Atiende la ventana con el hilo de archivos al lado, y lo termina antes de volver.
+priv fn run_with_files(mut a: App, mut r: Rig, session: str) needs { Sys, Win32, std.tasks.Tasks } {
+    let jobs: std.sync.Channel<Job> = std.sync.Channel.new<Job>(0)
+    let news: std.sync.Channel<News> = std.sync.Channel.new<News>(0)
+    let stop = std.sync.Atomic.new<bool>(false)
+    let pid = std.sync.Atomic.new<u64>(0)
+    // Otro hilo igual, con su conexión, para mirar carpetas mientras el primero copia.
+    let looks: std.sync.Channel<Job> = std.sync.Channel.new<Job>(0)
+    let seen_news: std.sync.Channel<News> = std.sync.Channel.new<News>(0)
+    let look_stop = std.sync.Atomic.new<bool>(false)
+    let look_pid = std.sync.Atomic.new<u64>(0)
+    let scripts: std.sync.Channel<ScriptJob> = std.sync.Channel.new<ScriptJob>(0)
+    let script_news: std.sync.Channel<ScriptNews> = std.sync.Channel.new<ScriptNews>(0)
+    let answers: std.sync.Channel<str> = std.sync.Channel.new<str>(0)
+    let script_pid = std.sync.Atomic.new<u64>(0)
+    let stop_scripts = std.sync.Atomic.new<bool>(false)
+    // CPU y memoria de los servidores abiertos.
+    let watches: std.sync.Channel<StatJob> = std.sync.Channel.new<StatJob>(0)
+    let samples: std.sync.Channel<StatNews> = std.sync.Channel.new<StatNews>(0)
+    let stop_stats = std.sync.Atomic.new<bool>(false)
+    scope {
+        let t = fork { file_worker(jobs, news, stop, pid) }
+        let t2 = fork { file_worker(looks, seen_news, look_stop, look_pid) }
+        let t3 = fork { script_worker(scripts, script_news, answers, stop_scripts, script_pid) }
+        let t4 = fork { stats_worker(watches, samples, stop_stats) }
+        loop_until_quit(mut a, mut r, session, jobs, news, stop, looks, seen_news, look_pid, scripts, script_news, answers, script_pid, watches, samples)
+        stop_stats.store(true, .SeqCst)
+        std.sync.Channel.close(watches)
+        stop_scripts.store(true, .SeqCst)
+        std.sync.Channel.close(scripts)
+        stop.store(true, .SeqCst)
+        look_stop.store(true, .SeqCst)
+        std.sync.Channel.close(jobs)
+        std.sync.Channel.close(looks)
+        // Si está esperando a la red, cortar ssh lo despierta.
+        while !t.is_finished() || !t2.is_finished() || !t3.is_finished() || !t4.is_finished() {
+            for p in [pid.load(.SeqCst), look_pid.load(.SeqCst), script_pid.load(.SeqCst)] { if p != 0 { let _ = try std.sys.Process.kill(p, 15) } }
+            let _ = try std.tasks.sleep(std.time.millis(10))
+        }
+        std.tasks.Task.join_ok(move t)
+        std.tasks.Task.join_ok(move t2)
+        std.tasks.Task.join_ok(move t3)
+        std.tasks.Task.join_ok(move t4)
+    }
+    std.sync.Channel.release(move jobs)
+    std.sync.Channel.release(move news)
+    std.sync.Channel.release(move looks)
+    std.sync.Channel.release(move seen_news)
+    std.sync.Channel.release(move scripts)
+    std.sync.Channel.release(move script_news)
+    std.sync.Channel.release(move answers)
+    std.sync.Channel.release(move watches)
+    std.sync.Channel.release(move samples)
+}
+
 priv fn announce(mut a: App, key: Option<str>) {
     let .Some(k) = key else { return }
     toast(mut a, a.t1(k, version_name(a.update.version)))
     a.toast_until = a.now + 6_000_000_000
 }
 
-priv fn loop_until_quit(mut a: App, mut r: Rig, session: str) needs { Sys, Win32 } {
+priv fn loop_until_quit(mut a: App, mut r: Rig, session: str, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, stop: std.sync.Atomic<bool>,
+    looks: std.sync.Channel<Job>, seen_news: std.sync.Channel<News>, look_pid: std.sync.Atomic<u64>,
+    scripts: std.sync.Channel<ScriptJob>, script_news: std.sync.Channel<ScriptNews>, answers: std.sync.Channel<str>, script_pid: std.sync.Atomic<u64>,
+    watches: std.sync.Channel<StatJob>, samples: std.sync.Channel<StatNews>) needs { Sys, Win32 } {
     let last_draw: u64 = 0
     let last_save: u64 = 0
     let stored: str = ""
@@ -275,6 +356,9 @@ priv fn loop_until_quit(mut a: App, mut r: Rig, session: str) needs { Sys, Win32
         a.now = std.sys.Clock.now()
         pump(mut a, mut r)
         if r.quit { break }
+        tend_retries(mut a, mut r)
+        tend_boots(mut a, mut r)
+        tend_logs(mut a)
         for i in 0..a.panes.len() {
             if a.panes[i].awaiting_prompt(a.now) { continue }
             let acts: Vec<ui.terminal.PaneAction> = []
@@ -284,7 +368,16 @@ priv fn loop_until_quit(mut a: App, mut r: Rig, session: str) needs { Sys, Win32
         }
         list_dirs(mut a)
         if a.updater { sync_update(mut a) }
-        if a.overlay is .Usage { a.usage_last = true } else if a.overlay is .Settings { a.usage_last = false }
+        tend_drops(mut a, mut r)
+        pump_look(mut a, looks, seen_news, look_pid)
+        pump_files(mut a, mut r, jobs, news, stop)
+        pump_script(mut a, mut r, scripts, script_news, answers, script_pid)
+        pump_stats(mut a, watches, samples)
+        pump_bridge(mut a, mut r)
+        if a.overlay is .News || a.news.banner is .Some(_) { pump_news(mut a, mut r, pixel_scale(r.hwnd) * r.sh.ui_scale()) }
+        if a.overlay is .Usage { a.usage_last = true; a.files_last = false }
+        else if a.overlay is .Files { a.files_last = true; a.usage_last = false }
+        else if a.overlay is .Settings { a.files_last = false; a.usage_last = false }
         if a.gliding() { a.dirty = true } else if a.glide.at > 0 { a.glide = Glide {}; a.dirty = true }
         if a.overlay is .Usage { reading = read_usage(mut a, index, reading) } else { reading = false }
         let visible: Vec<u64> = if a.active < a.veins.len() { a.veins[a.active].tree.leaves() } else { [] }
@@ -299,11 +392,12 @@ priv fn loop_until_quit(mut a: App, mut r: Rig, session: str) needs { Sys, Win32
         if cursor is .Some((_, step)) && step != a.blink { want = true }
         let since = elapsed(last_draw, a.now)
         // Los estados cambian con el tiempo aunque no llegue nada.
+        let moving = a.prefs.motion && a.beating()
         if since >= SPIN_NS {
             let now_pulses: str = ""
             for p in a.panes { now_pulses.push(match p.act.pulse(a.now) { .Idle => "i", .Working => "w", .Waiting => "e", .Ended => "x" }) }
             if now_pulses != pulses { pulses = move now_pulses; want = true }
-            if a.prefs.motion && spinning(a) { want = true }
+            if moving { want = true }
             if !a.toast.is_empty() && a.now >= a.toast_until { a.toast = ""; want = true }
         }
         if want && since >= FRAME_NS {
@@ -377,6 +471,8 @@ priv fn loop_until_quit(mut a: App, mut r: Rig, session: str) needs { Sys, Win32
             if r.quit { break }
         }
     }
+    for i in 0..a.panes.len() { end_log(mut a, i) }
+    close_bridge(a.bridge)
     if !session.is_empty() && !a.veins.is_empty() { let _ = try store(session, std.json.encode_pretty(snapshot(a))) }
 }
 
@@ -403,14 +499,32 @@ priv fn sync_title(a: App, mut r: Rig) needs { ui.WindowHost } {
     if t != r.title { let _ = r.sh.set_title(t); r.title = move t }
 }
 
-/// Le dice al sistema dónde está el cursor, para la ventana de composición de texto.
+/// Dónde quedó el cursor del campo que se está escribiendo, si hay uno. El último es el que está adelante.
+priv fn field_caret(a: App, r: Rig) -> Option<ui.Rect> {
+    let mark: Option<ui.Color> = .Some(ink(a.look.accent))
+    let at: Option<ui.Rect> = .None
+    for i in 0..r.scene.slab.shown.laid.len() {
+        let box = r.scene.slab.shown.presented[i]
+        if box.w > CARET_W - 0.1 && box.w < CARET_W + 0.1 && r.scene.slab.shown.style[i].bg == mark { at = .Some(box) }
+    }
+    at
+}
+
+/// Le dice al sistema dónde está el cursor, para la ventana de composición de texto y la de los acentos.
 priv fn sync_ime(a: App, mut r: Rig) needs { ui.WindowHost } {
     if !r.sh.has_cap(ui.CAP_IME) { return }
     let at: Option<ui.Rect> = .None
-    if a.focus_ix() is .Some(i) && !a.overlay.shown() {
+    let mac = std.os.target() is .MacOs
+    if a.overlay.shown() || a.cmd_typing() || mac && a.find is .Some(_) {
+        // En los otros sistemas los campos reciben las letras ya armadas.
+        if mac { at = field_caret(a, r) }
+    } else if a.focus_ix() is .Some(i) {
         for p in a.placed().panes {
             if p.pane != a.panes[i].id { continue }
-            if a.panes[i].state.snap.cursor is .Visible { row, col, .. } {
+            // Hay programas que esconden el cursor y dibujan el suyo: igual se escribe en ellos.
+            let spot: Option<(u64, u64)> = if a.panes[i].state.snap.cursor is .Visible { row, col, .. } { .Some((row, col)) }
+                else if mac { let c = a.panes[i].state.term.cursor(); .Some((c.row, c.col)) } else { .None }
+            if spot is .Some((row, col)) {
                 let m = a.metrics
                 at = .Some(ui.Rect.new(p.rect.x + m.pad_x + col.to_f32() * m.cell_w, p.rect.y + m.pad_y + row.to_f32() * m.cell_h, m.cell_w, m.cell_h))
             }
@@ -418,5 +532,7 @@ priv fn sync_ime(a: App, mut r: Rig) needs { ui.WindowHost } {
     }
     if at == r.ime { return }
     r.ime = at
-    let _ = r.sh.set_ime_cursor(match at { .Some(x) => ui.ImeCursor.at(x, 0u32, 0u32), .None => ui.ImeCursor.inactive() })
+    // Para que macOS sepa que hay una letra antes del cursor, que es la que reemplaza al elegir un acento.
+    let before: u32 = if mac { 1 } else { 0 }
+    let _ = r.sh.set_ime_cursor(match at { .Some(x) => ui.ImeCursor.at(x, before, before), .None => ui.ImeCursor.inactive() })
 }

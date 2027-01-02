@@ -11,6 +11,8 @@ pub enum Action {
     RenameVein,
     NextVein,
     PrevVein,
+    /// Saltar a la vena que espera respuesta, falló o terminó sin que la vieran.
+    NextNeedy,
     GoVein(u64),
     SplitRight,
     SplitDown,
@@ -21,14 +23,42 @@ pub enum Action {
     Copy,
     Paste,
     CopyOutput,
+    /// El último comando y su salida como imagen.
+    ShareImage,
     /// Saltar al prompt anterior o siguiente del historial.
     PrevPrompt,
     NextPrompt,
     Sidebar,
     Palette,
     Usage,
+    Files,
+    Connect,
+    NewHost,
+    Import,
+    Record,
+    OpenLogs,
+    CastTab,
+    CastSsh,
+    CastMark,
+    CastStop,
+    NewButton,
+    ButtonBar,
+    CmdWindow,
+    Break,
+    /// Un botón guardado, por su número.
+    Button(u64),
+    /// Un script de la carpeta, por el número que sale de su nombre.
+    Script(u64),
+    ScriptPick,
+    ScriptStop,
+    OpenScripts,
+    /// Empezar a grabar un script, o terminar y guardarlo.
+    Tape,
+    TapeDrop,
     Settings,
     CheckUpdates,
+    /// El cuadro de novedades.
+    WhatsNew,
     ZoomIn,
     ZoomOut,
     ZoomReset,
@@ -47,12 +77,14 @@ pub fn Action.id(a: Action) -> str {
     match a {
         .Focus(side) => match side { .Left => "FocusLeft", .Right => "FocusRight", .Up => "FocusUp", .Down => "FocusDown" },
         .NewVeinIn(s) => "NewVein:${s.tag()}",
+        .Button(id) => button_action(id),
+        .Script(id) => script_action(id),
         _ => std.text.replace("$a", "Action.", ""),
     }
 }
 
 /// Comandos fijos, en el orden en que los muestra la paleta sin texto: título, atajo y atajo en macOS.
-priv const CATALOG: [(Action, str, str, str); 31] = [
+priv const CATALOG: [(Action, str, str, str); 53] = [
     (.NewVein, "New vein", "Ctrl+Shift+T", "⌘T"),
     (.OpenIn, "New vein in a folder", "Ctrl+Shift+O", "⌘O"),
     (.Closed, "Reopen a closed vein", "Ctrl+Shift+H", "⇧⌘H"),
@@ -62,6 +94,25 @@ priv const CATALOG: [(Action, str, str, str); 31] = [
     (.Settings, "Settings", "Ctrl+,", "⌘,"),
     (.CheckUpdates, "Check for updates", "", ""),
     (.Usage, "Agent usage", "Ctrl+Shift+U", "⌘U"),
+    (.Connect, "Connect to…", "Ctrl+Shift+N", "⌘N"),
+    (.NewHost, "New session", "", "⇧⌘N"),
+    (.Import, "Import from SecureCRT", "", ""),
+    (.Files, "File transfer", "Ctrl+Shift+S", "⇧⌘U"),
+    (.Record, "Start or stop recording this session", "", "⇧⌘L"),
+    (.OpenLogs, "Open the recordings folder", "", ""),
+    (.CastSsh, "Write in every open SSH session", "", "⇧⌘I"),
+    (.CastTab, "Write in every pane of this vein", "", "⌃⌘I"),
+    (.CastMark, "Add or remove this pane from the group", "", ""),
+    (.CastStop, "Stop writing in several sessions", "", ""),
+    (.Break, "Send a Break signal", "", ""),
+    (.NewButton, "New button", "", "⇧⌘B"),
+    (.ButtonBar, "Show or hide the button bar", "", "⌃⌘B"),
+    (.CmdWindow, "Show or hide the command window", "", "⇧⌘E"),
+    (.ScriptPick, "Run a script…", "", ""),
+    (.ScriptStop, "Stop the script", "", ""),
+    (.OpenScripts, "Open the scripts folder", "", ""),
+    (.Tape, "Record a script, or finish and save it", "", ""),
+    (.TapeDrop, "Discard the script being recorded", "", ""),
     (.Sidebar, "Show or hide the sidebar", "Ctrl+Shift+B", "⌘B"),
     (.RenameVein, "Rename vein", "Ctrl+Shift+R", "⇧⌘R"),
     (.OpenFolder, "Open the folder", "", ""),
@@ -69,10 +120,12 @@ priv const CATALOG: [(Action, str, str, str); 31] = [
     (.Copy, "Copy", "Ctrl+Shift+C", "⌘C"),
     (.Paste, "Paste", "Ctrl+V", "⌘V"),
     (.CopyOutput, "Copy the last command output", "Ctrl+Shift+X", "⇧⌘C"),
+    (.ShareImage, "Share the last command as an image", "Ctrl+Shift+I", "⌥⌘I"),
     (.PrevPrompt, "Jump to the previous command", "Ctrl+Shift+↑", "⌘↑"),
     (.NextPrompt, "Jump to the next command", "Ctrl+Shift+↓", "⌘↓"),
     (.NextVein, "Next vein", "Ctrl+Tab", "⌃⇥"),
     (.PrevVein, "Previous vein", "Ctrl+Shift+Tab", "⌃⇧⇥"),
+    (.NextNeedy, "Go to the vein that needs you", "Ctrl+Shift+J", "⇧⌘J"),
     (.Focus(.Left), "Focus left", "Alt+←", "⌥⌘←"),
     (.Focus(.Right), "Focus right", "Alt+→", "⌥⌘→"),
     (.Focus(.Up), "Focus up", "Alt+↑", "⌥⌘↑"),
@@ -81,8 +134,9 @@ priv const CATALOG: [(Action, str, str, str); 31] = [
     (.ZoomOut, "Smaller text", "Ctrl+-", "⌘-"),
     (.ZoomReset, "Normal text size", "Ctrl+0", "⌘0"),
     (.ClosePane, "Close pane", "Ctrl+Shift+W", "⌘W"),
-    (.CloseVein, "Close vein", "", "⇧⌘W"),
+    (.CloseVein, "Close vein", "", "⌃⌘W"),
     (.Palette, "Command palette", "Ctrl+Shift+P", "⇧⌘P"),
+    (.WhatsNew, "What's new", "", ""),
     (.Quit, "Quit Vein", "", "⌘Q"),
 ]
 
@@ -106,8 +160,24 @@ pub fn App.load_commands(mut a: App) {
     let kinds: Vec<Shell> = []
     for s in a.shells { kinds.push(s.shell) }
     let list = catalog(kinds.view_of(), a.mac, a.prefs.shortcuts.view_of(), a.updater)
+    // Los scripts y el Break, que es de serie y Telnet, todavía no andan en Windows.
+    if std.os.windows() {
+        let here: Vec<Command> = []
+        for c in move list { if !(c.action is .ScriptPick | .ScriptStop | .OpenScripts | .Tape | .TapeDrop | .Break) { here.push(move c) } }
+        list = move here
+    }
     for i in 0..list.len() {
         list[i].title = if list[i].action is .NewVeinIn(s) { a.t1(list[i].title, s.label()) } else { a.t(list[i].title) }
+    }
+    for b in a.buttons {
+        let keys: str = ""
+        for k in a.prefs.shortcuts { if k.action == button_action(b.id) { keys = k.keys.clone() } }
+        list.push(Command { action: .Button(b.id), title: a.t1("Button: {}", b.title()), keys: move keys })
+    }
+    for x in a.scripts {
+        let keys: str = ""
+        for k in a.prefs.shortcuts { if k.action == script_action(x.id) { keys = k.keys.clone() } }
+        list.push(Command { action: .Script(x.id), title: a.t1("Script: {}", x.name), keys: move keys })
     }
     a.commands = move list
 }

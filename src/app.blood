@@ -8,6 +8,9 @@ pub const BUTTON_W: f32 = 28.0
 pub const BUTTON_H: f32 = 26.0
 /// Centra los botones de arriba con los de Windows.
 pub const BUTTON_Y: f32 = 5.0
+/// Centro de los tres botones de macOS, con la barra compacta.
+pub const LIGHTS_Y: f32 = 20.0
+pub const LIGHTS_END: f32 = 72.0
 
 pub struct Pane {
     pub id: u64,
@@ -24,6 +27,13 @@ pub struct Pane {
     pub title: str,
     /// Lo que escribió el usuario para lanzar el comando actual.
     pub command: str,
+    /// Equipo al que está conectado; vacío en una shell de esta máquina.
+    pub host: Option<Host> = .None,
+    /// Carpeta en la que está la shell remota, si la avisa.
+    pub far_dir: str = "",
+    pub retry: Retry = Retry {},
+    pub boot: Boot = Boot {},
+    pub log: Log = Log {},
     /// Hasta cuándo conservar el cuadro anterior si PowerShell solo adelantó el cursor.
     pub prompt_until: u64 = 0,
     /// Vena restaurada que todavía no se mostró: su shell arranca la primera vez que se ve.
@@ -59,10 +69,43 @@ pub enum Overlay {
     Closed,
     /// Elegir una carpeta para una vena nueva.
     Folder,
+    Files,
     Usage,
     Settings,
+    /// Elegir la letra de la terminal o la de la interfaz, sobre la configuración.
+    Fonts(Opt),
+    /// Elegir una sesión o escribir una dirección.
+    Connect,
+    HostForm,
+    DropHost { id: u64, name: str },
+    ButtonForm,
+    /// Este botón pide confirmación antes de enviarse.
+    AskButton(u64),
+    DropButton(u64),
+    /// Un aviso o una pregunta del script que corre: está en `App.script.asked`.
+    ScriptSay,
+    ScriptPrompt,
+    /// Con qué nombre se guarda lo grabado.
+    ScriptName,
+    /// Sesiones de SecureCRT que se van a agregar, y qué quedó afuera.
+    Import { hosts: Vec<Host>, left: str },
+    NewFolder(Place),
+    /// Ya hay un archivo con ese nombre: el primero de `Files.clashes`.
+    Replace,
+    /// Cambiar el nombre de un archivo o carpeta.
+    Retitle { place: Place, path: str },
+    /// Borrar estos caminos, fijados al abrir el cuadro.
+    Erase { place: Place, paths: Vec<str> },
+    /// Cambiar los permisos de estos caminos. Lo que se va eligiendo está en `App.modes`.
+    Modes { place: Place, paths: Vec<str> },
+    /// Sincronizar las dos carpetas que se ven.
+    Sync,
     /// Volver todo a los valores de fábrica.
     Reset,
+    /// La imagen que está por compartirse: está en `App.shot`.
+    Share,
+    /// Qué trajo cada versión: está en `App.news`.
+    News,
     Rename(u64),
     /// Pegar varias líneas en una shell que las ejecutaría de una.
     Paste { text: str, lines: u64 },
@@ -79,22 +122,87 @@ pub enum Msg {
     Select(u64),
     Close(u64),
     Pick(u64),
+    HostOpen(u64),
+    HostFiles(u64),
+    HostEdit(u64),
+    HostDrop(u64),
+    FormAt(u64),
+    FormForget,
+    FormKind(u64),
+    FormFlow(u64),
+    FormTls(u64),
+    FormPort(u64),
+    FormScript(u64),
+    FormPage(bool),
+    FormLog,
+    FormRaw,
+    FormStamp,
+    FormDaily,
+    BtnAt(u64),
+    BtnEnter,
+    BtnAsk,
+    BtnEdit(u64),
+    BtnMode,
+    BtnMove(i64),
+    BtnDrop,
+    BtnMore,
+    /// El botón corre un script en vez de enviar un comando.
+    BtnKind(bool),
+    BtnScript(u64),
+    ScriptButton(u64),
+    CmdFocus,
+    CmdAll,
+    CmdSend,
+    CmdHide,
+    FilePick(Place, u64),
+    FileUp(Place),
+    FileFolder(Place),
+    FileCopy(Place),
+    FileMark(Place, u64),
+    FileAll(Place),
+    FileRename(Place),
+    FileErase(Place),
+    FileMode(Place),
+    ModeFlip(u64),
+    ModeDeep,
+    ModeScope(u64),
+    ClashAll(bool),
+    FileReload,
+    FileTerminal,
+    FileSession,
+    FileTrust,
+    FileStop,
+    FileResume,
+    FileForget,
+    SyncAsk,
+    SyncWay(bool),
+    SyncWipe,
     Range(u64),
     Show(Filter),
     Launch(Kind),
     FindStep(i64),
     Section(Section),
     Step(Opt, i64),
+    /// Abrir la lista de letras.
+    PickFont(Opt),
     Choose(Opt, u64),
     Theme(u64),
     Edit(Field),
     ClearColors,
+    /// Copia los colores de ahora a un tema propio.
+    NewTheme,
+    DropTheme,
     Capture(u64),
     ResetKeys,
     OpenData,
     AskReset,
     Accept,
     Dismiss,
+    NewsPick(u64),
+    NewsRelease(u64),
+    NewsReplay,
+    /// Probar la novedad elegida.
+    NewsGo,
     /// El botón de la actualización.
     UpdateClick,
 }
@@ -126,6 +234,10 @@ pub struct App {
     /// Familias de letra de ancho fijo que hay en el sistema.
     pub fonts: Vec<str>,
     pub ui_fonts: Vec<str>,
+    /// Lo que giró la rueda sin llegar a una fila.
+    pub wheel: f32,
+    /// Los tres botones de macOS: la altura de su centro y dónde terminan.
+    pub lights: (f32, f32),
     pub section: Section,
     /// Campo de la configuración que se está escribiendo; el texto va en `query`.
     pub field: Option<Field>,
@@ -140,12 +252,35 @@ pub struct App {
     /// Logos ya dibujados, en el orden de `LOGOS`, y su lado en píxeles.
     pub logos: Vec<ui.ImageId>,
     pub logo_px: u64,
+    pub hosts: Vec<Host>,
+    /// Carpeta de datos del programa.
+    pub data: str,
+    /// Equipos que ya estaban en `~/.ssh/config`.
+    pub aliases: Vec<str>,
+    pub form: HostForm,
+    pub files: Files,
+    pub file_drag: Option<FileDrag> = .None,
+    /// Hay archivos del Finder o del Explorador encima del servidor, o del servidor encima de este equipo.
+    pub finder_over: bool = false,
+    pub own_over: bool = false,
+    /// Lo que se soltó en otra app y todavía se está bajando.
+    pub promises: Vec<Promise> = [],
     pub closed: Vec<Closed>,
+    /// Paneles que reciben a la vez lo que se escribe en uno de ellos. Vacío es apagado.
+    pub cast: Vec<u64> = [],
+    pub buttons: Vec<SavedButton> = [],
+    pub bform: ButtonForm = ButtonForm {},
+    pub scripts: Vec<ScriptFile> = [],
+    pub script: Script,
+    pub tape: Tape,
+    /// Un clic en un botón lo edita en vez de enviarlo.
+    pub bar_edit: bool = false,
     /// Carpetas que ofrece el selector, y el texto para el que se buscaron.
     pub dirs: Vec<str>,
     pub dirs_for: str,
     pub overlay: Overlay,
     /// Última vista de ventana completa: es la que se desvanece al cerrar.
+    pub files_last: bool,
     pub usage_last: bool,
     pub glide: Glide,
     /// Paso del cursor en el último cuadro dibujado.
@@ -153,6 +288,16 @@ pub struct App {
     /// Texto de la paleta o del campo de renombrar.
     pub query: str,
     pub picked: u64,
+    pub shot: Option<Shot> = .None,
+    pub news: WhatsNew = WhatsNew {},
+    /// CPU y memoria de los servidores abiertos.
+    pub servers: Vec<Server> = [],
+    /// Paneles para los compañeros de un agente.
+    pub bridge: Bridge = Bridge {},
+    pub modes: ModeForm = ModeForm {},
+    pub cmd: CmdWindow = CmdWindow {},
+    /// Lo que cada sesión deja afuera al sincronizar.
+    pub skip_notes: Vec<SkipNote> = [],
     pub hits: Vec<Hit>,
     pub find: Option<str>,
     pub usage: Usage,
@@ -169,9 +314,9 @@ pub struct App {
     pub dirty: bool,
 }
 
-/// Una fila de la paleta: un comando, una vena abierta, una cerrada o una carpeta.
+/// Una fila de la paleta: un comando, una letra, una vena abierta, una cerrada o una carpeta.
 @derive(Copy, Eq)
-pub enum Hit { Command(u64), Vein(u64), Closed(u64), Dir(u64) }
+pub enum Hit { Command(u64), Vein(u64), Closed(u64), Dir(u64), Host(u64), Alias(u64), Typed, Font(u64) }
 
 pub fn App.pane_ix(a: App, id: u64) -> Option<u64> {
     for i in 0..a.panes.len() { if a.panes[i].id == id { return .Some(i) } }
@@ -192,7 +337,7 @@ pub fn App.focus_ix(a: App) -> Option<u64> {
 /// Espacio de los paneles dentro de la ventana.
 pub fn App.body(a: App) -> ui.Rect {
     let x: f32 = if a.sidebar_shown() { a.side_w() } else { 0.0 }
-    ui.Rect.new(x, TOP_H, std.f32.max(1.0, a.win_w - x), std.f32.max(1.0, a.win_h - TOP_H))
+    ui.Rect.new(x, TOP_H, std.f32.max(1.0, a.win_w - x), std.f32.max(1.0, a.win_h - TOP_H - (if a.cmd.room { CMD_H } else { 0.0 }) - (if a.cast.is_empty() { 0.0 } else { CAST_H }) - (if a.bar_shown() { KEYS_H } else { 0.0 })))
 }
 
 /// Lugar de cada cosa en la barra de arriba.
@@ -204,36 +349,49 @@ pub struct TopBar {
     /// Pestañas a la vista: desde `first`, `count`.
     pub first: u64,
     pub count: u64,
+    pub toggle_y: f32,
     pub add_x: f32,
+    pub files_x: f32,
     pub usage_x: f32,
     pub gear_x: f32,
     pub menu_x: f32,
     /// Botón de la actualización; con ancho cero no está.
     pub update_x: f32,
     pub update_w: f32,
+    /// Lugar del CPU y la memoria del servidor; con ancho cero no está.
+    pub stat_x: f32,
+    pub stat_w: f32,
 }
+
+priv const STAT_W: f32 = 178.0
 
 pub fn App.top_bar(a: App, os: std.os.Os) -> TopBar {
     // Lo que ocupan los botones de la ventana a cada lado.
-    let (left, right): (f32, f32) = match os { .Windows => (8.0, 142.0 * 100.0 / a.prefs.zoom.to_f32()), .MacOs => (80.0, 8.0), _ => (8.0, 8.0) }
+    let (left, right): (f32, f32) = match os { .Windows => (8.0, 142.0 * 100.0 / a.prefs.zoom.to_f32()), .MacOs => ((a.lights.1 + 8.0) * 100.0 / a.prefs.zoom.to_f32(), 8.0), _ => (8.0, 8.0) }
     let menu_x = std.f32.max(left + BUTTON_W * 3.0, a.win_w - right - BUTTON_W)
     let gear_x = menu_x - BUTTON_W - 2.0
     let usage_x = gear_x - BUTTON_W - 2.0
+    let files_x = usage_x - BUTTON_W - 2.0
     let x = if a.sidebar_shown() { a.side_w() } else { left + BUTTON_W + 6.0 }
     let update_w = a.update_width()
-    let update_x = usage_x - update_w - 8.0
-    let room = std.f32.max(TAB_MIN, (if update_w > 0.0 { update_x } else { usage_x }) - x - BUTTON_W - 14.0)
+    let update_x = files_x - update_w - 8.0
+    let stat_w: f32 = if a.focused_stat() is .Some(_) { STAT_W } else { 0.0 }
+    let stat_x = (if update_w > 0.0 { update_x } else { files_x }) - stat_w
+    let room = std.f32.max(TAB_MIN, stat_x - x - BUTTON_W - 14.0)
     let n = std.num.max<u64>(1, a.veins.len())
     let tab_w = std.f32.floor(std.f32.min(TAB_MAX, std.f32.max(TAB_MIN, room / n.to_f32())))
     let count = std.num.min(n, std.num.max<u64>(1, std.f32.floor(room / tab_w + 0.01).to_u64()))
     let first: u64 = if a.active >= count { a.active + 1 - count } else { 0 }
-    TopBar { toggle_x: left, x, tab_w, first, count, add_x: x + count.to_f32() * tab_w + 6.0, usage_x, gear_x, menu_x, update_x, update_w }
+    // Los botones de macOS no se agrandan con la interfaz: el dibujo de al lado sigue su altura.
+    let toggle_y = if os is .MacOs { std.f32.max(0.0, std.f32.min(TOP_H - BUTTON_H, a.lights.0 * 100.0 / a.prefs.zoom.to_f32() - BUTTON_H / 2.0)) } else { BUTTON_Y }
+    TopBar { toggle_x: left, toggle_y, x, tab_w, first, count, add_x: x + count.to_f32() * tab_w + 6.0, files_x, usage_x, gear_x, menu_x, update_x, update_w, stat_x, stat_w }
 }
 
 /// Partes de la barra que reciben clics; el resto mueve la ventana.
 pub fn TopBar.buttons(t: TopBar) -> Vec<ui.Rect> {
     let out: Vec<ui.Rect> = [ui.Rect.new(t.x, 0.0, t.count.to_f32() * t.tab_w, TOP_H)]
-    for x in [t.toggle_x, t.add_x, t.usage_x, t.gear_x, t.menu_x] { out.push(ui.Rect.new(x, BUTTON_Y, BUTTON_W, BUTTON_H)) }
+    out.push(ui.Rect.new(t.toggle_x, t.toggle_y, BUTTON_W, BUTTON_H))
+    for x in [t.add_x, t.files_x, t.usage_x, t.gear_x, t.menu_x] { out.push(ui.Rect.new(x, BUTTON_Y, BUTTON_W, BUTTON_H)) }
     if t.update_w > 0.0 { out.push(ui.Rect.new(t.update_x, BUTTON_Y, t.update_w, BUTTON_H)) }
     out
 }
@@ -273,6 +431,12 @@ pub fn App.find_rect(a: App) -> Option<ui.Rect> {
     .None
 }
 
+/// Cuadros que salen de la vista de archivos, la dejan detrás y vuelven a ella.
+pub fn Overlay.from_files(o: Overlay) -> bool { o is .NewFolder(_) | .Replace | .Retitle { .. } | .Erase { .. } | .Modes { .. } | .Sync }
+
+/// Los que se abren sobre la configuración y vuelven a ella.
+pub fn Overlay.from_settings(o: Overlay) -> bool { o is .Fonts(_) }
+
 pub fn Overlay.shown(o: Overlay) -> bool { !(o is .None) }
 
 /// Estado de la vena: gana lo que pide atención.
@@ -299,12 +463,20 @@ pub fn App.lead_pane(a: App, v: Vein) -> Option<u64> {
     focus
 }
 
+/// Cómo se llama un panel suelto.
+pub fn App.pane_name(a: App, i: u64) -> str {
+    if a.panes[i].host is .Some(h) { return h.title() }
+    if !a.panes[i].cwd.is_empty() { return base_name(a.panes[i].cwd) }
+    a.panes[i].shell.label()
+}
+
 pub fn App.vein_title(a: App, v: Vein) -> str {
     if !v.name.is_empty() { return v.name.clone() }
     let .Some(i) = a.lead_pane(v) else { return a.t("Vein") }
     if !a.panes[i].title.is_empty() { return a.panes[i].title.clone() }
     let k = kind_of(a.panes[i].command)
     if !(k is .Shell) { return k.label() }
+    if a.panes[i].host is .Some(h) { return h.title() }
     if !a.panes[i].cwd.is_empty() { return base_name(a.panes[i].cwd) }
     a.panes[i].shell.label()
 }
@@ -314,13 +486,13 @@ pub fn App.vein_state(a: App, v: Vein) -> (str, u32) {
     let .Some(i) = a.lead_pane(v) else { return ("", a.look.faint) }
     let p = a.panes[i]
     match p.act.pulse(a.now) {
-        .Ended => (a.t("Ended"), a.look.faint),
+        .Ended => (a.t(if p.retry.at_ns > 0 { "Reconnecting" } else { "Ended" }), a.look.faint),
         .Waiting => (a.t("Needs an answer"), a.look.accent_text),
         .Working => (if p.command.is_empty() || !(kind_of(p.command) is .Shell) { a.t("Running") } else { p.command.clone() }, a.look.faint),
         .Idle => match a.vein_badge(v) {
             .Good => (a.t("Done"), a.look.good),
             .Bad => (a.t("Failed"), a.look.accent_text),
-            _ => (short_path(p.cwd, a.home, 32), a.look.faint),
+            _ => (if p.host is .Some(h) { h.address() } else { short_path(p.cwd, a.home, 32) }, a.look.faint),
         },
     }
 }
@@ -379,6 +551,21 @@ pub fn App.groups(a: App) -> Vec<(str, Vec<u64>)> {
 /// Filas de la paleta para el texto actual: primero comandos, después venas abiertas.
 pub fn App.refresh_hits(mut a: App) {
     let out: Vec<Hit> = []
+    if a.overlay is .Connect {
+        for i in 0..a.hosts.len() { if matches("${a.hosts[i].title()} ${a.hosts[i].address()} ${a.hosts[i].folder}", a.query) { out.push(.Host(i)) } }
+        for i in 0..a.aliases.len() { if matches(a.aliases[i], a.query) { out.push(.Alias(i)) } }
+        if parse_target(a.query) is .Some(h) && (h.has_files() || !h.ftp() && has_lines()) { out.push(.Typed) }
+        a.hits = move out
+        if a.picked >= a.hits.len() { a.picked = 0 }
+        return
+    }
+    if a.overlay is .Fonts(o) {
+        let list = a.font_list(o)
+        for i in 0..list.len() { if matches(list[i], a.query) { out.push(.Font(i)) } }
+        a.hits = move out
+        if a.picked >= a.hits.len() { a.picked = 0 }
+        return
+    }
     if a.overlay is .Closed | .Folder {
         if a.overlay is .Folder {
             for i in 0..a.dirs.len() { out.push(.Dir(i)) }
