@@ -49,3 +49,24 @@ test "el dibujo arranca vacío, termina completo y ocupa lo justo" {
     art.paint(1.0, 3, false, mut full)
     assert full[3] == 255
 }
+
+test "las venas laten sin tocar el número ni salirse del dibujo" {
+    let inks = ArtInks { bg: 0x000000, vein: 0x800000, faint: 0x400000, head: 0xFF0000, number: 0xFFFFFF, seam: 0x222222 }
+    let art = make_art(140, 40, "0.2.0", inks, true)
+    assert !art.veins.is_empty() && art.veins.len() == art.swell.len()
+    let still: Vec<u8> = Vec.filled<u8>(140 * 40 * 9 * 4, 0)
+    let one: Vec<u8> = Vec.filled<u8>(140 * 40 * 9 * 4, 0)
+    let two: Vec<u8> = Vec.filled<u8>(140 * 40 * 9 * 4, 0)
+    art.paint(1.0, 3, false, mut still)
+    art.paint(1.0, 3, false, mut one)
+    art.paint(1.0, 3, false, mut two)
+    art.flow(0.0, 3, mut one)
+    art.flow(0.5, 3, mut two)
+    let moved: u64 = 0
+    for i in 0..140 * 40u64 {
+        let at = ((i / 140) * 3 * 420 + (i % 140) * 3) * 4
+        if one[at] != two[at] { moved += 1 }
+        if art.color_at(i, 1.0) == inks.number { assert one[at + 1] == still[at + 1] && two[at + 1] == still[at + 1] }
+    }
+    assert moved > 50
+}

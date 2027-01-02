@@ -4,6 +4,9 @@ namespace vein
 priv const GROW_NS: u64 = 1_400_000_000
 priv const COVER_NS: u64 = 1_600_000_000
 priv const PAINT_NS: u64 = 15_000_000
+/// Armado el dibujo, las venas siguen latiendo a pocos cuadros por segundo, con una ola cada tanto.
+priv const FLOW_NS: u64 = 80_000_000
+priv const WAVE_NS: u64 = 1_400_000_000
 priv const ITEM_H: f32 = 30.0
 
 pub struct WhatsNew {
@@ -13,7 +16,7 @@ pub struct WhatsNew {
     pub art: Option<Art> = .None,
     pub pixels: Vec<u8> = [],
     pub banner: Option<ui.ImageId> = .None,
-    /// Cuándo empieza a armarse el dibujo y si ya terminó: quieto no gasta nada.
+    /// Cuándo empieza a armarse el dibujo y si ya terminó.
     pub from: u64 = 0,
     pub done: bool = false,
     pub cover: Option<Art> = .None,
@@ -85,7 +88,8 @@ pub fn pump_news(mut a: App, mut r: Rig, scale: f32) needs { ui.WindowHost } {
         a.news.cover_from = 0
         return
     }
-    if a.news.painted != 0 && elapsed(a.news.painted, a.now) < PAINT_NS { return }
+    let calm = a.news.done && a.news.cover_from == 0
+    if a.news.painted != 0 && elapsed(a.news.painted, a.now) < (if calm { FLOW_NS } else { PAINT_NS }) { return }
     a.news.painted = a.now
     a.news.scale = std.f32.max(0.5, scale)
     let cell = std.num.max<u64>(3, std.f32.round(4.0 * a.news.scale).to_u64())
@@ -105,6 +109,12 @@ pub fn pump_news(mut a: App, mut r: Rig, scale: f32) needs { ui.WindowHost } {
             a.news.banner = .Some(r.sh.replace_image(a.news.banner ?? ui.ImageId.none(), a.news.pixels.view_of(), art.cols * a.news.cell, art.rows * a.news.cell))
         }
         if t >= 1.0 { a.news.done = true }
+        a.dirty = true
+    } else if a.prefs.motion && a.focused && a.news.art is .Some(art) {
+        // Sin foco no se mueve nada: la ventana de atrás no tiene por qué gastar.
+        let since = elapsed(a.news.from, a.now)
+        art.flow((since - std.num.min(since, GROW_NS)).to_f32() / WAVE_NS.to_f32(), a.news.cell, mut a.news.pixels)
+        a.news.banner = .Some(r.sh.replace_image(a.news.banner ?? ui.ImageId.none(), a.news.pixels.view_of(), art.cols * a.news.cell, art.rows * a.news.cell))
         a.dirty = true
     }
     if a.news.cover_from > 0 { paint_cover(mut a, mut r) }

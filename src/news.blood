@@ -107,37 +107,102 @@ pub struct Art {
     pub when: Vec<f32>,
     /// Las celdas del borde tramado van enteras; las demás dejan una rendija, como puntos.
     pub solid: Vec<u8>,
+    /// Las celdas de las venas, y para cada una la de arriba que ocupa al hincharse o `NO_CELL`.
+    pub veins: Vec<u64>,
+    pub swell: Vec<u64>,
 }
+
+priv const NO_CELL: u64 = 0xFFFF_FFFF
 
 /// Arma el dibujo de `version` en `cols` por `rows` celdas. Con `seam`, el borde de abajo se mezcla con el cuadro.
 pub fn make_art(cols: u64, rows: u64, version: str, inks: ArtInks, seam: bool) -> Art {
     let n = cols * rows
-    let art = Art { cols, rows, inks, ink: Vec.filled<u32>(n, inks.bg), when: Vec.filled<f32>(n, 0.0), solid: Vec.filled<u8>(n, 0) }
+    let art = Art { cols, rows, inks, ink: Vec.filled<u32>(n, inks.bg), when: Vec.filled<f32>(n, 0.0), solid: Vec.filled<u8>(n, 0), veins: [], swell: [] }
     let dice = Dice { s: 7919 }
     for i in 0..version.len() { dice.s = (dice.s * 31 + version.byte(i).to_u64()) % 2147483647 }
     art.grow_veins(mut dice)
     art.stamp_number(version, mut dice)
     if seam { art.blend_edge() }
+    art.find_veins()
     art
 }
 
+/// Anota las celdas de las venas una sola vez: el latido recorre solo esas.
+priv fn Art.find_veins(mut art: Art) {
+    for i in 0..art.cols * art.rows {
+        let color = art.ink[i]
+        if art.solid[i] == 1 || (color != art.inks.vein && color != art.inks.faint) { continue }
+        art.veins.push(i)
+        art.swell.push(if art.room_above(i) { i - art.cols } else { NO_CELL })
+    }
+}
+
+/// Si la celda de arriba está libre y lejos del número, que no se ensucia.
+priv fn Art.room_above(art: Art, i: u64) -> bool {
+    if i < art.cols || art.ink[i - art.cols] != art.inks.bg { return false }
+    let (x, y) = (i % art.cols, i / art.cols - 1)
+    for ny in y - std.num.min(y, 2)..std.num.min(art.rows, y + 3) {
+        for nx in x - std.num.min(x, 2)..std.num.min(art.cols, x + 3) {
+            if art.ink[ny * art.cols + nx] == art.inks.number { return false }
+        }
+    }
+    true
+}
+
+/// Dónde está la ola en una celda de vena: 2 en la cresta, 1 en su estela, 0 quieta. `phase` cuenta
+/// olas desde que terminó de armarse y cada una va de los costados hacia el número.
+pub fn Art.beat(art: Art, i: u64, phase: f32) -> u8 {
+    let far = std.f32.min(1.0, art.when[i] / 0.6)
+    let since = phase + 2.0 - 2.0 * far
+    let part = since - std.f32.floor(since)
+    if part < 0.12 { 2u8 } else if part < 0.3 { 1u8 } else { 0u8 }
+}
+
+/// Mueve las venas sobre un dibujo ya completo en `out`: repinta solo sus celdas y la que hinchan.
+pub fn Art.flow(art: Art, phase: f32, cell: u64, mut out: Vec<u8>) {
+    if out.len() < art.cols * cell * art.rows * cell * 4 { return }
+    for k in 0..art.veins.len() {
+        let i = art.veins[k]
+        let thick = art.ink[i] == art.inks.vein
+        let level = art.beat(i, phase)
+        let rest = art.ink[i]
+        let peak = if thick { art.inks.head } else { art.inks.vein }
+        let color = if level == 2 { peak } else if level == 1 { halfway(rest, peak) } else { rest }
+        art.fill_cell(i, color, 255u8, cell, mut out)
+        let above = art.swell[k]
+        if above != NO_CELL {
+            let bulge = if level != 2 { art.inks.bg } else if thick { art.inks.vein } else { art.inks.faint }
+            art.fill_cell(above, bulge, 255u8, cell, mut out)
+        }
+    }
+}
+
+/// El color a mitad de camino entre dos.
+priv fn halfway(a: u32, b: u32) -> u32 { ((a >> 1u32) & 0x7F7F7Fu32) + ((b >> 1u32) & 0x7F7F7Fu32) }
+
 /// Venas que salen de los dos costados y se juntan detrás del número.
 priv fn Art.grow_veins(mut art: Art, mut dice: Dice) {
-    let stack: Vec<Branch> = []
+    let queue: Vec<Branch> = []
     let (cols, rows) = (art.cols.to_f32(), art.rows.to_f32())
     for (side, high) in [(0.0f32, 0.22f32), (0.0, 0.52), (0.0, 0.80), (1.0, 0.18), (1.0, 0.48), (1.0, 0.76)] {
-        stack.push(Branch { x: side * (cols - 1.0), y: high * rows, dx: 1.0 - 2.0 * side, dy: 0.0, life: (art.cols * 44) / 100, thick: 3, from: 0.0 })
+        queue.push(Branch { x: side * (cols - 1.0), y: high * rows, dx: 1.0 - 2.0 * side, dy: 0.0, life: (art.cols * 44) / 100, thick: 3, from: 0.0 })
     }
-    let made: u64 = 0
-    while made < 90 {
-        let .Some(b) = (try stack.pop()).ok() else { break }
-        made += 1
+    // En orden de llegada: los seis troncos crecen antes que cualquier rama y ningún costado queda sin los suyos.
+    let next: u64 = 0
+    while next < 90 && next < queue.len() {
+        let b = queue[next]
+        next += 1
         let (x, y, dy) = (b.x, b.y, b.dy)
         for step in 0..b.life {
             dy = std.f32.max(-1.0, std.f32.min(1.0, dy + (dice.roll() - 0.5) * 0.8))
             x += b.dx
             y += dy * 0.6
-            if x < 0.0 || y < 0.0 || x >= cols || y >= rows { break }
+            if x < 0.0 || x >= cols { break }
+            // Contra el techo o el piso rebota: si se cortara ahí, un costado podría quedar vacío.
+            if y < 0.0 || y >= rows {
+                dy = if y < 0.0 { 0.9 } else { -0.9 }
+                y = std.f32.max(0.0, std.f32.min(rows - 1.0, y))
+            }
             let at = b.from + step.to_f32()
             let when = 0.6 * std.f32.min(1.0, at / (cols * 0.6))
             let color = if b.thick >= 3 { art.inks.vein } else { art.inks.faint }
@@ -145,7 +210,7 @@ priv fn Art.grow_veins(mut art: Art, mut dice: Dice) {
             if b.thick >= 3 && y + 1.0 < rows { art.dot(x.to_u64(), y.to_u64() + 1, color, when) }
             if b.thick > 1 && step % 6 == 5 && dice.roll() < 0.6 {
                 let turn: f32 = if dice.roll() < 0.5 { -1.0 } else { 1.0 }
-                stack.push(Branch { x, y, dx: b.dx, dy: turn, life: (b.life * 45) / 100 + 3, thick: b.thick - 1, from: at })
+                queue.push(Branch { x, y, dx: b.dx, dy: turn, life: (b.life * 45) / 100 + 3, thick: b.thick - 1, from: at })
             }
         }
     }
@@ -245,26 +310,31 @@ priv fn channel(color: u32, shift: u32) -> u8 { ((color >> shift) & 255u32).to_u
 /// Pinta el dibujo en `out`, RGBA de `cols * cell` por `rows * cell`. Con `cover` es la capa que tapa
 /// toda la ventana y se va deshaciendo: el dibujo se completa en la primera mitad.
 pub fn Art.paint(art: Art, t: f32, cell: u64, cover: bool, mut out: Vec<u8>) {
-    let wide = art.cols * cell
-    if out.len() < wide * art.rows * cell * 4 { return }
+    if out.len() < art.cols * cell * art.rows * cell * 4 { return }
     let shape = if cover { std.f32.min(1.0, t / 0.4) } else { t }
     for cy in 0..art.rows {
         for cx in 0..art.cols {
             let i = cy * art.cols + cx
             let shown = !cover || covered(cx, cy, art.cols, art.rows, t)
-            let color = art.color_at(i, shape)
-            let size = if art.solid[i] == 1 || cell < 3 { cell } else { cell - 1 }
-            for py in 0..cell {
-                let row = ((cy * cell + py) * wide + cx * cell) * 4
-                for px in 0..cell {
-                    let c = if px < size && py < size { color } else { art.inks.bg }
-                    let at = row + px * 4
-                    out[at] = channel(c, 16)
-                    out[at + 1] = channel(c, 8)
-                    out[at + 2] = channel(c, 0)
-                    out[at + 3] = if shown { 255u8 } else { 0u8 }
-                }
-            }
+            art.fill_cell(i, art.color_at(i, shape), if shown { 255u8 } else { 0u8 }, cell, mut out)
+        }
+    }
+}
+
+/// Rellena la celda `i`, que `out` tiene que contener entera.
+priv fn Art.fill_cell(art: Art, i: u64, color: u32, alpha: u8, cell: u64, mut out: Vec<u8>) {
+    let wide = art.cols * cell
+    let (cx, cy) = (i % art.cols, i / art.cols)
+    let size = if art.solid[i] == 1 || cell < 3 { cell } else { cell - 1 }
+    for py in 0..cell {
+        let row = ((cy * cell + py) * wide + cx * cell) * 4
+        for px in 0..cell {
+            let c = if px < size && py < size { color } else { art.inks.bg }
+            let at = row + px * 4
+            out[at] = channel(c, 16)
+            out[at + 1] = channel(c, 8)
+            out[at + 2] = channel(c, 0)
+            out[at + 3] = alpha
         }
     }
 }
