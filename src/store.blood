@@ -2,7 +2,15 @@
 namespace vein
 
 @derive(std.Json, Eq, Show)
-pub struct SavedPane { pub id: u64, pub shell: str, pub cwd: str }
+pub struct SavedPane {
+    pub id: u64,
+    pub shell: str,
+    pub cwd: str,
+    /// Sesión guardada a la que estaba conectado, o cero.
+    pub host: u64 = 0,
+    /// Dirección completa, para las conexiones que no están guardadas.
+    pub to: Option<Host> = .None,
+}
 
 @derive(std.Json, Eq, Show)
 pub struct SavedNode {
@@ -51,12 +59,19 @@ priv fn save_vein(v: Vein) -> SavedVein {
     SavedVein { id: v.id, name: v.name.clone(), focus: v.focus, root: v.tree.root, nodes: move nodes }
 }
 
+/// Una pestaña SFTP depende de la conexión de otra, así que no se guarda para la próxima vez.
+priv fn App.only_sftp(a: App, v: Vein) -> bool {
+    for id in v.tree.leaves() { if !(a.pane_ix(id) is .Some(i) && a.panes[i].host is .Some(h) && h.sftp()) { return false } }
+    true
+}
+
 /// Guarda una vena que se está por cerrar; quedan las últimas.
 pub fn App.remember(mut a: App, at: u64) {
-    let v = a.veins[at]
+    let .Some(v) = a.without_members(a.veins[at]) else { return }
+    if a.only_sftp(v) { return }
     let panes: Vec<SavedPane> = []
     for id in v.tree.leaves() {
-        if a.pane_ix(id) is .Some(i) { panes.push(SavedPane { id, shell: a.panes[i].shell.tag(), cwd: a.panes[i].cwd.clone() }) }
+        if a.pane_ix(id) is .Some(i) { panes.push(SavedPane { id, shell: a.panes[i].shell.tag(), cwd: a.panes[i].cwd.clone(), host: a.panes[i].host_id(), to: a.panes[i].host.clone() }) }
     }
     let one = Closed { title: a.vein_title(v), vein: save_vein(v), panes: move panes }
     let list: Vec<Closed> = [move one]
@@ -66,11 +81,17 @@ pub fn App.remember(mut a: App, at: u64) {
 
 pub fn snapshot(a: App) -> Saved {
     let veins: Vec<SavedVein> = []
-    for v in a.veins { veins.push(save_vein(v)) }
+    let active: u64 = 0
+    for i in 0..a.veins.len() {
+        let .Some(v) = a.without_members(a.veins[i]) else { continue }
+        if a.only_sftp(v) { continue }
+        if i <= a.active { active = veins.len() }
+        veins.push(save_vein(v))
+    }
     let panes: Vec<SavedPane> = []
-    for p in a.panes { panes.push(SavedPane { id: p.id, shell: p.shell.tag(), cwd: p.cwd.clone() }) }
+    for p in a.panes { if a.member_ix(p.id) is .Some(_) { continue }; panes.push(SavedPane { id: p.id, shell: p.shell.tag(), cwd: p.cwd.clone(), host: p.host_id(), to: p.host.clone() }) }
     Saved {
-        version: 1, active: a.active, sidebar: a.sidebar, font: a.font.to_f64(),
+        version: 1, active, sidebar: a.sidebar, font: a.font.to_f64(),
         width: a.win_w.to_f64(), height: a.win_h.to_f64(), veins: move veins, panes: move panes, closed: a.closed.clone(),
     }
 }
@@ -118,4 +139,23 @@ pub fn load(path: str) -> Option<Saved> needs { std.sys.Fs } {
 pub fn store(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.write("$path.tmp", std.bytes.of_str(text))?
     std.sys.Fs.rename("$path.tmp", path)?
+}
+
+/// Como `store`, pero solo el usuario puede leer el archivo.
+pub fn store_private(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let _ = try std.sys.Fs.remove("$path.tmp")
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str("$path.tmp"), .CreateNew, 0x180)?
+    let ok = (try std.sys.Fs.write_all(fd, std.bytes.of_str(text).view_of())).ok() is .Some(_)
+    std.sys.Fs.close(move fd)?
+    if !ok { fail std.sys.IoError { kind: .Other { code: 0 }, path: path.clone() } }
+    std.sys.Fs.rename("$path.tmp", path)?
+}
+
+pub fn Pane.host_id(p: Pane) -> u64 { if p.host is .Some(h) { h.id } else { 0 } }
+
+/// A dónde vuelve a conectarse un panel guardado: manda la sesión guardada, que pudo cambiar después.
+pub fn SavedPane.target(p: SavedPane, hosts: [Host]) -> Option<Host> {
+    if p.host != 0 { for h in hosts { if h.id == p.host { return .Some(h.clone()) } } }
+    if p.to is .Some(h) && h.problem().is_empty() { return .Some(h.clone()) }
+    .None
 }

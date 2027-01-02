@@ -8,16 +8,22 @@ pub struct Bind { pub action: str, pub keys: str }
 pub const FONT_BUNDLED: str = "Maple Mono"
 pub const UI_BUNDLED: str = "Vein Sans"
 
+/// Un tema propio, con sus colores en el orden de `SLOTS`.
+@derive(std.Json, Eq, Show)
+pub struct OwnTheme { pub name: str, pub colors: Vec<str> = [] }
+
 @derive(std.Json, Eq, Show)
 pub struct Prefs {
-    /// "en" o "es".
+    /// Un código de `LANGS`.
     pub language: str = "en",
     pub theme: str = "Vein",
     /// Colores cambiados a mano, en el orden de `SLOTS`. Vacío usa el del tema.
     pub colors: Vec<str> = [],
+    pub themes: Vec<OwnTheme> = [],
     pub roundness: u64 = 100,
     pub zoom: u64 = 100,
     pub ui_font: str = "Vein Sans",
+    pub ui_font_size: u64 = 13,
     pub sidebar_width: u64 = 288,
     pub agent_buttons: bool = true,
     pub motion: bool = true,
@@ -25,6 +31,8 @@ pub struct Prefs {
     pub font_size: u64 = 14,
     pub line_height: u64 = 107,
     pub ligatures: bool = true,
+    /// En macOS, mantener una letra apretada muestra sus acentos; si no, la repite.
+    pub accents: bool = true,
     pub padding: u64 = 14,
     /// "block", "bar" o "underline".
     pub cursor: str = "block",
@@ -35,6 +43,20 @@ pub struct Prefs {
     pub shell: str = "",
     pub start_folder: str = "",
     pub restore_session: bool = true,
+    /// Volver a conectar sola una sesión SSH que se cortó.
+    pub reconnect: bool = true,
+    /// CPU y memoria de cada servidor SSH, por una segunda conexión.
+    pub server_stats: bool = true,
+    /// Los compañeros de un agente en paneles propios. Apagado: los programas pasan a creer que están en tmux.
+    pub agent_panes: bool = false,
+    /// Grabar todas las sesiones SSH desde que se abren.
+    pub log_ssh: bool = false,
+    /// Dónde quedan los registros. Vacío usa la carpeta de datos.
+    pub log_folder: str = "",
+    /// Mostrar la barra de botones, cuando hay alguno.
+    pub button_bar: bool = true,
+    /// Mostrar la ventana de comandos.
+    pub command_window: bool = false,
     pub confirm_close: bool = true,
     pub confirm_paste: bool = true,
     pub copy_on_select: bool = false,
@@ -48,9 +70,9 @@ pub struct Prefs {
 /// Una opción con control propio en la pantalla de configuración.
 @derive(Copy, Eq, Show)
 pub enum Opt {
-    Language, Roundness, Zoom, UiFont, SidebarWidth, AgentButtons, Motion,
-    Font, FontSize, LineHeight, Ligatures, Padding, Cursor, CursorBlink, DimInactive, Scrollback, Shell, StartFolder,
-    RestoreSession, ConfirmClose, ConfirmPaste, CopyOnSelect, RightClickPaste, AutoUpdate, Suggestions,
+    Language, Roundness, Zoom, UiFont, UiFontSize, SidebarWidth, AgentButtons, Motion,
+    Font, FontSize, LineHeight, Ligatures, Accents, Padding, Cursor, CursorBlink, DimInactive, Scrollback, Shell, StartFolder,
+    RestoreSession, Reconnect, ServerStats, AgentPanes, LogSsh, LogFolder, ConfirmClose, ConfirmPaste, CopyOnSelect, RightClickPaste, AutoUpdate, Suggestions,
 }
 
 /// Rango y paso de las opciones numéricas.
@@ -60,6 +82,7 @@ pub fn Opt.range(o: Opt) -> Option<(u64, u64, u64)> {
         .Zoom => .Some((80, 150, 5)),
         .SidebarWidth => .Some((220, 420, 20)),
         .FontSize => .Some((8, 32, 1)),
+        .UiFontSize => .Some((11, 16, 1)),
         .LineHeight => .Some((90, 180, 5)),
         .Padding => .Some((4, 40, 2)),
         .DimInactive => .Some((0, 80, 5)),
@@ -70,14 +93,14 @@ pub fn Opt.range(o: Opt) -> Option<(u64, u64, u64)> {
 
 pub fn Prefs.number(p: Prefs, o: Opt) -> u64 {
     match o {
-        .Roundness => p.roundness, .Zoom => p.zoom, .SidebarWidth => p.sidebar_width, .FontSize => p.font_size,
+        .Roundness => p.roundness, .Zoom => p.zoom, .SidebarWidth => p.sidebar_width, .FontSize => p.font_size, .UiFontSize => p.ui_font_size,
         .LineHeight => p.line_height, .Padding => p.padding, .DimInactive => p.dim_inactive, .Scrollback => p.scrollback, _ => 0,
     }
 }
 
 priv fn Prefs.set_number(mut p: Prefs, o: Opt, n: u64) {
     match o {
-        .Roundness => p.roundness = n, .Zoom => p.zoom = n, .SidebarWidth => p.sidebar_width = n, .FontSize => p.font_size = n,
+        .Roundness => p.roundness = n, .Zoom => p.zoom = n, .SidebarWidth => p.sidebar_width = n, .FontSize => p.font_size = n, .UiFontSize => p.ui_font_size = n,
         .LineHeight => p.line_height = n, .Padding => p.padding = n, .DimInactive => p.dim_inactive = n, .Scrollback => p.scrollback = n, _ => {}
     }
 }
@@ -93,8 +116,8 @@ pub fn Prefs.step(mut p: Prefs, o: Opt, up: bool) {
 
 pub fn Prefs.flag(p: Prefs, o: Opt) -> Option<bool> {
     match o {
-        .AgentButtons => .Some(p.agent_buttons), .Motion => .Some(p.motion), .Ligatures => .Some(p.ligatures), .CursorBlink => .Some(p.cursor_blink),
-        .RestoreSession => .Some(p.restore_session), .ConfirmClose => .Some(p.confirm_close), .ConfirmPaste => .Some(p.confirm_paste),
+        .AgentButtons => .Some(p.agent_buttons), .Motion => .Some(p.motion), .Ligatures => .Some(p.ligatures), .Accents => .Some(p.accents), .CursorBlink => .Some(p.cursor_blink),
+        .RestoreSession => .Some(p.restore_session), .Reconnect => .Some(p.reconnect), .ServerStats => .Some(p.server_stats), .AgentPanes => .Some(p.agent_panes), .LogSsh => .Some(p.log_ssh), .ConfirmClose => .Some(p.confirm_close), .ConfirmPaste => .Some(p.confirm_paste),
         .CopyOnSelect => .Some(p.copy_on_select), .RightClickPaste => .Some(p.right_click_paste),
         .AutoUpdate => .Some(p.auto_update), .Suggestions => .Some(p.suggestions), _ => .None,
     }
@@ -102,8 +125,8 @@ pub fn Prefs.flag(p: Prefs, o: Opt) -> Option<bool> {
 
 pub fn Prefs.flip(mut p: Prefs, o: Opt) {
     match o {
-        .AgentButtons => p.agent_buttons = !p.agent_buttons, .Motion => p.motion = !p.motion, .Ligatures => p.ligatures = !p.ligatures,
-        .CursorBlink => p.cursor_blink = !p.cursor_blink, .RestoreSession => p.restore_session = !p.restore_session,
+        .AgentButtons => p.agent_buttons = !p.agent_buttons, .Motion => p.motion = !p.motion, .Ligatures => p.ligatures = !p.ligatures, .Accents => p.accents = !p.accents,
+        .CursorBlink => p.cursor_blink = !p.cursor_blink, .RestoreSession => p.restore_session = !p.restore_session, .Reconnect => p.reconnect = !p.reconnect, .ServerStats => p.server_stats = !p.server_stats, .AgentPanes => p.agent_panes = !p.agent_panes, .LogSsh => p.log_ssh = !p.log_ssh,
         .ConfirmClose => p.confirm_close = !p.confirm_close, .ConfirmPaste => p.confirm_paste = !p.confirm_paste,
         .CopyOnSelect => p.copy_on_select = !p.copy_on_select, .RightClickPaste => p.right_click_paste = !p.right_click_paste,
         .AutoUpdate => p.auto_update = !p.auto_update, .Suggestions => p.suggestions = !p.suggestions, _ => {}
@@ -114,19 +137,82 @@ pub fn Prefs.flip(mut p: Prefs, o: Opt) {
 pub fn Prefs.choice(p: Prefs, o: Opt) -> str {
     match o {
         .Language => p.language.clone(), .Font => p.font.clone(), .UiFont => p.ui_font.clone(), .Cursor => p.cursor.clone(),
-        .Shell => p.shell.clone(), .StartFolder => p.start_folder.clone(), _ => "",
+        .Shell => p.shell.clone(), .StartFolder => p.start_folder.clone(), .LogFolder => p.log_folder.clone(), _ => "",
     }
 }
 
 pub fn Prefs.choose(mut p: Prefs, o: Opt, v: str) {
     match o {
         .Language => p.language = v.clone(), .Font => p.font = v.clone(), .UiFont => p.ui_font = v.clone(), .Cursor => p.cursor = v.clone(),
-        .Shell => p.shell = v.clone(), .StartFolder => p.start_folder = v.clone(), _ => {}
+        .Shell => p.shell = v.clone(), .StartFolder => p.start_folder = v.clone(), .LogFolder => p.log_folder = v.clone(), _ => {}
     }
 }
 
-/// Guarda un color a mano; vacío vuelve al del tema.
+/// Cuál de los temas propios se está usando.
+pub fn Prefs.own_theme(p: Prefs) -> Option<u64> {
+    for i in 0..p.themes.len() { if p.themes[i].name == p.theme { return .Some(i) } }
+    .None
+}
+
+/// Los que trae Vein y después los propios.
+pub fn Prefs.all_themes(p: Prefs) -> Vec<Preset> {
+    let out = presets()
+    for t in p.themes { out.push(preset_from(t.name, t.colors.view_of())) }
+    out
+}
+
+/// El tema en uso, con los colores cambiados a mano.
+pub fn Prefs.preset(p: Prefs) -> Preset {
+    if p.own_theme() is .Some(i) { return preset_from(p.theme, p.themes[i].colors.view_of()) }
+    preset_for(p.theme, p.colors.view_of())
+}
+
+/// Un nombre que no usa ningún tema: `want`, o `want 2`, `want 3`...
+pub fn Prefs.free_name(p: Prefs, want: str) -> str {
+    let list = p.all_themes()
+    let name: str = want.clone()
+    let n: u64 = 2
+    while list.view_of().any({ x => fold(x.name) == fold(name) }) { name = "$want $n"; n += 1 }
+    name
+}
+
+/// Copia lo que se ve ahora a un tema propio y pasa a usarlo.
+pub fn Prefs.add_theme(mut p: Prefs, want: str) {
+    let now = p.preset()
+    let colors: Vec<str> = []
+    for i in 0..SLOTS { colors.push(hex(now.slot(i))) }
+    let name = p.free_name(want)
+    p.themes.push(OwnTheme { name: name.clone(), colors: move colors })
+    p.theme = move name
+    p.colors = []
+}
+
+/// Le cambia el nombre al que se usa. Falso si está vacío o ya es de otro.
+pub fn Prefs.rename_theme(mut p: Prefs, want: str) -> bool {
+    let .Some(at) = p.own_theme() else { return false }
+    let name: str = want.trim().clone()
+    if name.is_empty() { return false }
+    let list = p.all_themes()
+    for x in list { if x.name != p.theme && fold(x.name) == fold(name) { return false } }
+    p.themes[at].name = name.clone()
+    p.theme = move name
+    true
+}
+
+/// Borra el que se usa y vuelve al primero.
+pub fn Prefs.drop_theme(mut p: Prefs) {
+    let .Some(at) = p.own_theme() else { return }
+    let _ = try p.themes.remove(at)
+    p.theme = presets()[0].name.clone()
+    p.colors = []
+}
+
+/// Guarda un color a mano. En un tema propio queda en el tema; en los demás, vacío vuelve al del tema.
 pub fn Prefs.set_color(mut p: Prefs, slot: u64, text: str) {
+    if p.own_theme() is .Some(at) {
+        if !text.is_empty() && slot < p.themes[at].colors.len() { p.themes[at].colors[slot] = text.clone() }
+        return
+    }
     while p.colors.len() <= slot { p.colors.push("") }
     p.colors[slot] = text.clone()
     while p.colors.len() > 0 && p.colors[p.colors.len() - 1].is_empty() { let _ = try p.colors.pop() }
@@ -141,10 +227,20 @@ pub fn Prefs.set_keys(mut p: Prefs, action: str, keys: str) {
 
 /// Vuelve el archivo a algo usable: números dentro de su rango y textos conocidos.
 pub fn Prefs.tidy(mut p: Prefs) {
-    for o in [Opt.Roundness, .Zoom, .SidebarWidth, .FontSize, .LineHeight, .Padding, .DimInactive, .Scrollback] {
+    for o in [Opt.Roundness, .Zoom, .SidebarWidth, .FontSize, .UiFontSize, .LineHeight, .Padding, .DimInactive, .Scrollback] {
         if o.range() is .Some((lo, hi, _)) { p.set_number(o, std.num.max(lo, std.num.min(hi, p.number(o)))) }
     }
-    if p.language != "es" { p.language = "en" }
+    p.language = known_lang(p.language)
+    // Un tema propio escrito a mano puede venir a medias, repetido o con el nombre de uno de los que ya vienen.
+    let own = std.mem.take(mut p.themes)
+    for t in own {
+        let name: str = t.name.trim().clone()
+        if name.is_empty() || p.all_themes().view_of().any({ x => fold(x.name) == fold(name) }) { continue }
+        let full = preset_from(name, t.colors.view_of())
+        let colors: Vec<str> = []
+        for i in 0..SLOTS { colors.push(hex(full.slot(i))) }
+        p.themes.push(OwnTheme { name, colors: move colors })
+    }
     if p.cursor != "bar" && p.cursor != "underline" { p.cursor = "block" }
     if p.font.trim().is_empty() { p.font = FONT_BUNDLED }
     if p.ui_font.trim().is_empty() { p.ui_font = UI_BUNDLED }
