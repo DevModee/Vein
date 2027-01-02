@@ -1,0 +1,117 @@
+/// El latido de cada vena: tranquilo mientras su programa trabaja, fuerte cuando espera una
+/// respuesta y quieto en lo demás. También el orden en que se salta a las que te necesitan.
+namespace vein
+
+/// Lo que dura un latido, en milisegundos.
+priv const CALM_MS: u64 = 1_700
+priv const URGENT_MS: u64 = 950
+/// Una vena que lleva este tiempo esperando deja de latir y queda encendida: nadie la está mirando.
+pub const SETTLED_NS: u64 = 180_000_000_000
+
+/// Ancho y alto del trazo en la barra lateral.
+pub const TRACE_W: f32 = 30.0
+pub const TRACE_H: f32 = 12.0
+
+@derive(Copy, Eq, Show)
+pub enum Beat {
+    /// Sin movimiento.
+    Still,
+    Calm,
+    Urgent,
+}
+
+/// Cómo late un panel que está en `p` y dijo lo último hace `quiet_ns`.
+pub fn beat_of(p: Pulse, quiet_ns: u64) -> Beat {
+    match p {
+        .Working => .Calm,
+        .Waiting => if quiet_ns < SETTLED_NS { .Urgent } else { .Still },
+        .Idle | .Ended => .Still,
+    }
+}
+
+/// Puntos del dibujo de un latido: fracción del período y altura, de -1 a 1.
+priv const SHAPE: [(f32, f32); 11] = [
+    (0.0, 0.0), (0.10, 0.0), (0.16, 0.18), (0.22, 0.0), (0.30, -0.22), (0.37, 1.0),
+    (0.45, -0.45), (0.52, 0.0), (0.64, 0.30), (0.76, 0.0), (1.0, 0.0),
+]
+
+/// Altura del trazo en la fracción `t` de un latido.
+pub fn beat_height(t: f32) -> f32 {
+    let (px, py): (f32, f32) = SHAPE[0]
+    if t <= px { return py }
+    for i in 1..SHAPE.len {
+        let (x, y) = SHAPE[i]
+        if t <= x { return py + (y - py) * (t - px) / (x - px) }
+        px = x
+        py = y
+    }
+    0.0
+}
+
+/// En qué parte de su latido está ahora.
+pub fn beat_phase(b: Beat, now_ns: u64) -> f32 {
+    let period: u64 = match b { .Urgent => URGENT_MS, _ => CALM_MS }
+    ((now_ns / 1_000_000) % period).to_f32() / period.to_f32()
+}
+
+/// Cuánto se agranda el punto de una vena que espera.
+pub fn beat_swell(now_ns: u64) -> f32 { std.f32.max(0.0, beat_height(beat_phase(.Urgent, now_ns))) }
+
+/// El estado de la vena y cómo late.
+pub fn App.vein_beat(a: App, v: Vein) -> Beat {
+    let .Some(i) = a.lead_pane(v) else { return .Still }
+    let act = a.panes[i].act
+    beat_of(act.pulse(a.now), elapsed(act.last_out_ns, a.now))
+}
+
+/// Si alguna vena se mueve y hay que dibujar seguido.
+pub fn App.beating(a: App) -> bool {
+    for v in a.veins { if !(a.vein_beat(v) is .Still) { return true } }
+    false
+}
+
+/// El trazo: lo último a la derecha, corriendo hacia la izquierda. Con `motion` apagado queda quieto.
+pub fn draw_trace(a: App, mut v: ui.View<Msg>, b: Beat, waiting: bool) {
+    v.canvas("ecg", ui.Size { w: TRACE_W, h: TRACE_H }) { mut c, _ =>
+        let color = if waiting { a.look.accent_text } else { a.look.dim_accent }
+        let s = ui.canvas.StrokeStyle { width: 1.3, ink: ink(color) }
+        let mid = TRACE_H * 0.62
+        let reach = TRACE_H * 0.55
+        if b is .Still {
+            c.line(ui.canvas.Pt.new(0.0, mid), ui.canvas.Pt.new(TRACE_W, mid), s)
+            return
+        }
+        // Un latido ocupa casi todo el ancho, así se distingue el pico.
+        let now = if a.prefs.motion { beat_phase(b, a.now) } else { 0.6 }
+        let px: f32 = 0.0
+        let py: f32 = mid - reach * beat_height(wrap(now - 1.0))
+        let x: f32 = 1.0
+        while x <= TRACE_W {
+            let y = mid - reach * beat_height(wrap(now - (TRACE_W - x) / TRACE_W))
+            c.line(ui.canvas.Pt.new(px, py), ui.canvas.Pt.new(x, y), s)
+            px = x
+            py = y
+            x += 1.0
+        }
+    }
+    v.decorative()
+}
+
+priv fn wrap(t: f32) -> f32 { if t < 0.0 { t + 1.0 } else { t } }
+
+/// Orden de urgencia: primero las que esperan, después las que fallaron y las que terminaron sin que las vieras.
+priv fn urgency(b: Badge) -> u64 {
+    match b { .Waiting => 3, .Bad => 2, .Good => 1, .Working | .None => 0 }
+}
+
+/// La vena que más te necesita, empezando a buscar después de `active`. `.None` si ninguna.
+pub fn next_needy(badges: [Badge], active: u64) -> Option<u64> {
+    let best: Option<u64> = .None
+    let top: u64 = 0
+    for step in 1..badges.len + 1 {
+        let i = (active + step) % badges.len
+        let u = urgency(badges[i])
+        if u > top && i != active { best = .Some(i); top = u }
+    }
+    best
+}

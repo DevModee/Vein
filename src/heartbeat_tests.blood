@@ -1,0 +1,29 @@
+namespace vein
+
+test "late quien trabaja o espera, y una espera larga se queda quieta" {
+    assert beat_of(.Working, 0) is .Calm
+    assert beat_of(.Waiting, 5_000_000_000) is .Urgent
+    assert beat_of(.Waiting, SETTLED_NS) is .Still
+    assert beat_of(.Idle, 0) is .Still && beat_of(.Ended, 0) is .Still
+}
+
+test "el latido empieza y termina plano y tiene un solo pico" {
+    assert beat_height(0.0) == 0.0 && beat_height(1.0) == 0.0
+    assert beat_height(0.37) == 1.0
+    let top = 0u64
+    for i in 0..101u64 { if beat_height(i.to_f32() / 100.0) > 0.9 { top += 1 } }
+    assert top > 0 && top < 4
+    assert beat_phase(.Urgent, 0) == 0.0 && beat_phase(.Calm, 850_000_000) == 0.5
+}
+
+test "salta primero a la que espera, después a la que falló y no a la actual" {
+    let list: [Badge; 5] = [.None, .Good, .Waiting, .Bad, .Waiting]
+    assert next_needy(list[0..5], 0) == .Some(2)
+    assert next_needy(list[0..5], 2) == .Some(4)
+    assert next_needy(list[0..5], 4) == .Some(2)
+    let rest: [Badge; 3] = [.Good, .Bad, .Working]
+    assert next_needy(rest[0..3], 2) == .Some(1)
+    assert next_needy(rest[0..3], 1) == .Some(0)
+    let calm: [Badge; 2] = [.None, .Working]
+    assert next_needy(calm[0..2], 0) is .None
+}
