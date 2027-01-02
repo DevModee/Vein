@@ -1,0 +1,57 @@
+namespace vein
+
+priv fn one_of(args: [str]) -> TmuxCmd {
+    let all = parse_tmux(args)
+    assert all.len() == 1
+    let .Some(c) = (try all.pop()).ok() else { assert false; return TmuxCmd { name: "", flags: [], rest: [] } }
+    move c
+}
+
+test "lee las opciones pegadas, juntas y lo que sigue a --" {
+    let c = one_of(["-L", "swarm", "splitw", "-t%3", "-h", "-l", "70%", "-PF", "#{pane_id}"])
+    assert c.name == "split-window" && c.get('t') == "%3" && c.has('h') && c.get('l') == "70%"
+    assert c.has('P') && c.get('F') == "#{pane_id}" && c.rest.is_empty()
+    let r = one_of(["respawn-pane", "-k", "-t", "%4", "--", "cd /x && exec env A=1 claude -v"])
+    assert r.has('k') && r.get('t') == "%4" && r.rest.len() == 1 && r.rest[0] == "cd /x && exec env A=1 claude -v"
+    let s = one_of(["show-options", "-gv", "default-shell"])
+    assert s.has('g') && s.has('v') && s.rest[0] == "default-shell"
+}
+
+test "un punto y coma separa comandos y las teclas no son opciones" {
+    let all = parse_tmux(["send-keys", "-t", "%2", "ls -la", "Enter", ";", "kill-pane", "-t", "%2"])
+    assert all.len() == 2 && all[0].rest.len() == 2 && all[0].rest[0] == "ls -la" && all[1].name == "kill-pane"
+    assert std.text.from_utf8_lossy(tmux_keys(all[0].rest.view_of(), false).view_of()) == "ls -la\r"
+    assert std.text.from_utf8_lossy(tmux_keys(["Enter"], true).view_of()) == "Enter"
+}
+
+test "arma los formatos y saca los estilos" {
+    let f = TmuxFacts {
+        pane: 7, window: 2, session: "vein", window_name: "api", window_index: 1, window_panes: 3, pane_index: 0,
+        title: "líder", path: "E:\\x", command: "claude", width: 80, height: 24, active: true, dead: false,
+    }
+    assert tmux_format("#{session_name}:#{window_index} #{pane_id} #{window_id}", f) == "vein:1 %7 @2"
+    assert tmux_format("#S:#I.#P ## #{nada}|", f) == "vein:1.0 # |"
+    assert tmux_format("#[fg=blue,bold] #{pane_title} #[default]", f) == " líder "
+    assert tmux_format("#{pane_width}x#{pane_height} #{pane_dead}#", f) == "80x24 0#"
+}
+
+test "reconoce el nombre y los colores" {
+    assert called_as_tmux("C:\\Users\\x\\AppData\\Local\\Vein\\bridge\\bin\\tmux.exe")
+    assert !called_as_tmux("C:\\Programs\\Vein\\vein.exe")
+    let look = Prefs {}.preset()
+    assert tmux_color("fg=blue,bold", look) == look.ansi[4] && tmux_color("bg=default,fg=colour208", look) == 0xFF8700
+    assert tmux_color("bg=default", look) == 0
+}
+
+test "los compañeros quedan apilados a la derecha del líder, del mismo alto" {
+    let t = Tree.single(1)
+    let _ = t.split(1, .Right, 2)
+    let _ = t.split(2, .Right, 3)
+    let _ = t.split(3, .Down, 4)
+    arrange(mut t, 1, [2, 3, 4])
+    assert t.leaves().len() == 4 && t.leaves()[0] == 1
+    let placed = t.placed(ui.Rect.new(0.0, 0.0, 1200.0, 903.0))
+    let heights: Vec<f32> = []
+    for p in placed.panes { if p.pane != 1 { assert p.rect.x > 500.0; heights.push(p.rect.h) } else { assert p.rect.h == 903.0 } }
+    for h in heights { assert h > 298.0 && h < 303.0 }
+}

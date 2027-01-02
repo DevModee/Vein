@@ -1,0 +1,256 @@
+/// Vein hace de `tmux` para que Claude Code abra a sus compañeros en paneles propios. Acá está lo que no
+/// depende de la ventana: leer los comandos, armar los formatos y el proceso que los manda.
+namespace vein
+
+/// Lo que manda el proceso `tmux` a la ventana.
+@derive(std.Json, Eq, Show)
+pub struct BridgeAsk { pub key: str, pub pane: str, pub args: Vec<str> }
+
+@derive(std.Json, Eq, Show)
+pub struct BridgeAnswer { pub code: u64, pub out: str, pub err: str }
+
+@derive(Eq, Show)
+pub struct TmuxFlag { pub letter: u8, pub value: str }
+
+pub struct TmuxCmd { pub name: str, pub flags: Vec<TmuxFlag>, pub rest: Vec<str> }
+
+/// Versión que decimos ser.
+pub const TMUX_VERSION: str = "tmux 3.4"
+
+priv fn full_name(name: str) -> str {
+    match name {
+        "splitw" => "split-window", "send" => "send-keys", "killp" => "kill-pane", "killw" => "kill-window",
+        "display" => "display-message", "lsp" => "list-panes", "lsw" => "list-windows", "ls" => "list-sessions",
+        "has" => "has-session", "new" => "new-session", "neww" => "new-window", "set" => "set-option",
+        "setw" => "set-option", "set-window-option" => "set-option", "show" => "show-options",
+        "show-option" => "show-options", "showw" => "show-options", "selectp" => "select-pane",
+        "selectl" => "select-layout", "resizep" => "resize-pane", "capturep" => "capture-pane",
+        "respawnp" => "respawn-pane", _ => name.clone(),
+    }
+}
+
+/// Letras que llevan un valor, según el comando. Las demás son interruptores.
+priv fn valued(name: str) -> str {
+    match name {
+        "split-window" => "tlpceF", "new-session" => "snxyceFtf", "new-window" => "tnceF", "send-keys" => "tN",
+        "respawn-pane" => "tce", "display-message" => "tcdF", "list-panes" => "tFf", "list-windows" => "tFf",
+        "list-sessions" => "Ff", "select-pane" => "tPT", "resize-pane" => "txy", "capture-pane" => "tSEb",
+        "select-layout" => "t", "has-session" => "t", "kill-pane" => "t", "kill-window" => "t", "kill-session" => "t",
+        "set-option" => "t", "show-options" => "t", _ => "t",
+    }
+}
+
+priv fn takes(letters: str, c: u8) -> bool {
+    for i in 0..letters.len() { if letters.byte(i) == c { return true } }
+    false
+}
+
+priv fn one_command(words: [str]) -> Option<TmuxCmd> {
+    if words.len == 0 { return .None }
+    let name = full_name(words[0])
+    let needs_value = valued(name)
+    let flags: Vec<TmuxFlag> = []
+    let rest: Vec<str> = []
+    let i: u64 = 1
+    while i < words.len {
+        let w: str = words[i].clone()
+        if w == "--" { i += 1; break }
+        if w.len() < 2 || w.byte(0) != '-' { break }
+        let at: u64 = 1
+        while at < w.len() {
+            let letter = w.byte(at)
+            if takes(needs_value, letter) {
+                // El valor va pegado (`-t%3`) o en la palabra que sigue.
+                let value: str = ""
+                if at + 1 < w.len() && w.is_char_boundary(at + 1) { value = w[at + 1..w.len()].clone() }
+                else if i + 1 < words.len { i += 1; value = words[i].clone() }
+                flags.push(TmuxFlag { letter, value: move value })
+                break
+            }
+            flags.push(TmuxFlag { letter, value: "" })
+            at += 1
+        }
+        i += 1
+    }
+    while i < words.len { rest.push(words[i].clone()); i += 1 }
+    .Some(TmuxCmd { name: move name, flags: move flags, rest: move rest })
+}
+
+/// Lee `tmux [opciones] comando ... [; comando ...]`.
+pub fn parse_tmux(args: [str]) -> Vec<TmuxCmd> {
+    let i: u64 = 0
+    // Opciones del propio tmux: el socket y el archivo de configuración no nos importan.
+    while i < args.len {
+        let w: str = args[i].clone()
+        if w == "-L" || w == "-S" || w == "-f" { i += 2 }
+        else if w == "-2" || w == "-u" || w == "-C" { i += 1 }
+        else if w.starts_with("-L") || w.starts_with("-S") { i += 1 }
+        else { break }
+    }
+    let out: Vec<TmuxCmd> = []
+    let words: Vec<str> = []
+    while i < args.len {
+        if args[i] == ";" {
+            if one_command(words.view_of()) is .Some(c) { out.push(move c) }
+            words = []
+        } else { words.push(args[i].clone()) }
+        i += 1
+    }
+    if one_command(words.view_of()) is .Some(c) { out.push(move c) }
+    out
+}
+
+pub fn TmuxCmd.has(c: TmuxCmd, letter: u8) -> bool {
+    for f in c.flags { if f.letter == letter { return true } }
+    false
+}
+
+pub fn TmuxCmd.get(c: TmuxCmd, letter: u8) -> str {
+    for f in c.flags { if f.letter == letter { return f.value.clone() } }
+    ""
+}
+
+/// Los valores que un formato puede pedir sobre un panel.
+pub struct TmuxFacts {
+    pub pane: u64,
+    pub window: u64,
+    pub session: str,
+    pub window_name: str,
+    pub window_index: u64,
+    pub window_panes: u64,
+    pub pane_index: u64,
+    pub title: str,
+    pub path: str,
+    pub command: str,
+    pub width: u64,
+    pub height: u64,
+    pub active: bool,
+    pub dead: bool,
+}
+
+priv fn fact(f: TmuxFacts, name: str) -> str {
+    match name {
+        "pane_id" => "%${f.pane}", "window_id" => "@${f.window}", "session_id" => "$$0",
+        "session_name" => f.session.clone(), "window_name" => f.window_name.clone(),
+        "window_index" => "${f.window_index}", "window_panes" => "${f.window_panes}", "pane_index" => "${f.pane_index}",
+        "pane_title" => f.title.clone(), "pane_current_path" => f.path.clone(), "pane_current_command" => f.command.clone(),
+        "pane_width" => "${f.width}", "pane_height" => "${f.height}",
+        "pane_active" => if f.active { "1" } else { "0" }, "pane_dead" => if f.dead { "1" } else { "0" },
+        // Claude solo abre paneles si la shell por defecto es de tipo Unix.
+        "default-shell" => "/bin/sh",
+        _ => "",
+    }
+}
+
+priv fn short_fact(c: u8) -> str {
+    match c {
+        'S' => "session_name", 'I' => "window_index", 'W' => "window_name", 'P' => "pane_index",
+        'D' => "pane_id", 'T' => "pane_title", _ => "",
+    }
+}
+
+priv fn append(mut out: Vec<u8>, text: str) {
+    for i in 0..text.len() { out.push(text.byte(i)) }
+}
+
+/// Reemplaza `#{nombre}` y las formas cortas (`#S`). Los estilos `#[...]` se sacan.
+pub fn tmux_format(fmt: str, f: TmuxFacts) -> str {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < fmt.len() {
+        let b = fmt.byte(i)
+        if b != '#' || i + 1 >= fmt.len() { out.push(b); i += 1; continue }
+        let next = fmt.byte(i + 1)
+        if next == '#' { out.push('#'); i += 2; continue }
+        if next == '{' || next == '[' {
+            let close: u8 = if next == '{' { '}' } else { ']' }
+            let end = i + 2
+            while end < fmt.len() && fmt.byte(end) != close { end += 1 }
+            if next == '{' && end < fmt.len() { append(mut out, fact(f, fmt[i + 2..end].clone())) }
+            i = end + 1
+            continue
+        }
+        let name = short_fact(next)
+        if name.is_empty() { out.push(b); i += 1; continue }
+        append(mut out, fact(f, name))
+        i += 2
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// Lo que `send-keys` escribe en el panel: los nombres de teclas se traducen y el resto va tal cual.
+pub fn tmux_keys(keys: [str], literal: bool) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for k in keys {
+        let code: str = if literal { "" } else { match k {
+            "Enter" => "\r", "C-m" => "\r", "KPEnter" => "\r", "Escape" => "\x1b", "Tab" => "\t", "Space" => " ",
+            "BSpace" => "\x7f", "Up" => "\x1b[A", "Down" => "\x1b[B", "Right" => "\x1b[C", "Left" => "\x1b[D",
+            "C-c" => "\x03", "C-d" => "\x04", "C-u" => "\x15", "C-l" => "\x0c", "C-z" => "\x1a", _ => "",
+        } }
+        let text: str = if code.is_empty() { k.clone() } else { code }
+        for i in 0..text.len() { out.push(text.byte(i)) }
+    }
+    out
+}
+
+/// El color que Claude le pone a cada compañero, sacado de un estilo de tmux (`fg=blue,bold`). Cero si no hay.
+pub fn tmux_color(style: str, look: Preset) -> u32 {
+    let out: u32 = 0
+    for part in style.split(",") {
+        let p: str = part.trim().clone()
+        if !p.starts_with("fg=") { continue }
+        let name: str = p[3..p.len()].clone()
+        out = match name {
+            "red" => look.ansi[1], "green" => look.ansi[2], "yellow" => look.ansi[3], "blue" => look.ansi[4],
+            "magenta" => look.ansi[5], "cyan" => look.ansi[6], "colour208" => 0xFF8700, "colour205" => 0xFF5FAF,
+            _ => out,
+        }
+    }
+    out
+}
+
+/// Si este proceso fue llamado como `tmux`.
+pub fn called_as_tmux(exe: str) -> bool {
+    let name = base_name(exe).lower()
+    name == "tmux" || name == "tmux.exe"
+}
+
+priv fn out_line(text: str) needs { std.sys.Stdio } {
+    let _ = try std.sys.Stdio.write_out(std.bytes.of_str(text).view_of())
+}
+
+priv fn err_line(text: str) needs { std.sys.Stdio } {
+    let _ = try std.sys.Stdio.write_err_bytes(std.bytes.of_str(text).view_of())
+}
+
+/// El proceso `tmux`: deja el pedido en el buzón de la ventana, espera la respuesta y la imprime.
+pub fn tmux_main(args: [str], box: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Stdio } {
+    if args.len == 1 && args[0] == "-V" { out_line("$TMUX_VERSION\n"); return 0 }
+    let words: Vec<str> = []
+    for a in args { words.push(a.clone()) }
+    let ask = BridgeAsk { key: (std.sys.Env.var("VEIN_BRIDGE_KEY") ?? "").clone(), pane: (std.sys.Env.var("TMUX_PANE") ?? "").clone(), args: move words }
+    let id = "${std.time.wall_ns()}-${std.sys.Clock.now()}"
+    let tmp = std.path.join(box, "$id.tmp")
+    let asked = std.path.join(box, "$id.ask")
+    let answered = std.path.join(box, "$id.ans")
+    let sent = try {
+        std.sys.write_text(tmp, std.json.encode(ask))?
+        std.sys.Fs.rename(tmp, asked)?
+        true
+    } catch { std.sys.IoError { .. } => false }
+    if !sent { err_line("vein: cannot reach the window\n"); return 1 }
+    let start = std.sys.Clock.now()
+    while elapsed(start, std.sys.Clock.now()) < 10_000_000_000 {
+        if (try std.sys.Fs.read_text(answered)).ok() is .Some(text) {
+            let _ = try std.sys.Fs.remove(answered)
+            let .Some(got) = (try std.json.decode<BridgeAnswer>(text)).ok() else { return 1 }
+            if !got.out.is_empty() { out_line(got.out) }
+            if !got.err.is_empty() { err_line(got.err) }
+            return std.num.min(got.code, 255).to_u8()
+        }
+        std.sys.Clock.sleep(std.time.millis(5))
+    }
+    let _ = try std.sys.Fs.remove(asked)
+    err_line("vein: the window did not answer\n")
+    1
+}

@@ -1,0 +1,548 @@
+/// La parte de la ventana: abre los paneles de los compañeros de un agente y contesta sus comandos de tmux.
+/// Un agente solo puede escribir, reiniciar o cerrar paneles que su propio equipo creó.
+namespace vein
+
+priv const LOOK_EVERY_NS: u64 = 40_000_000
+priv const MAX_MEMBERS: u64 = 8
+priv const LOG_MAX: u64 = 65_536
+
+/// Un panel que se creó por pedido de un agente.
+pub struct Member {
+    pub pane: u64,
+    /// Panel desde el que se armó el equipo.
+    pub lead: u64,
+    /// Lo que corre; vacío abre bash a la espera.
+    pub run: str,
+    pub name: str = "",
+    pub color: u32 = 0,
+}
+
+pub struct Bridge {
+    pub ready: bool = false,
+    pub tried: bool = false,
+    pub key: str = "",
+    /// Carpeta del puente: `bin` con el `tmux`, y el buzón de esta ventana.
+    pub root: str = "",
+    pub mail: str = "",
+    pub bash: str = "",
+    pub members: Vec<Member> = [],
+    /// Lo guardado con `set-option`: panel, nombre y valor.
+    pub options: Vec<(u64, str, str)> = [],
+    /// Ventanas creadas con nombre de sesión: nombre y vena.
+    pub sessions: Vec<(str, u64)> = [],
+    pub looked_ns: u64 = 0,
+}
+
+pub fn App.member_ix(a: App, pane: u64) -> Option<u64> {
+    for i in 0..a.bridge.members.len() { if a.bridge.members[i].pane == pane { return .Some(i) } }
+    .None
+}
+
+priv fn find_bash() -> str needs { std.sys.Env, std.sys.Fs } {
+    let roots: Vec<str> = []
+    for name in ["ProgramFiles", "ProgramFiles(x86)"] { if std.sys.Env.var(name) is .Some(v) { roots.push("$v\\Git") } }
+    if std.sys.Env.var("LOCALAPPDATA") is .Some(v) { roots.push("$v\\Programs\\Git") }
+    // Git instalado en otro lado: `…\Git\cmd` está en el PATH.
+    let path = std.sys.Env.var("PATH") ?? ""
+    for dir in path.split(";") {
+        let d: str = dir.trim_end().clone()
+        if d.lower().ends_with("\\git\\cmd") { roots.push(d[0..d.len() - 4].clone()) }
+    }
+    for root in roots {
+        let bash = "$root\\bin\\bash.exe"
+        if (try std.sys.Fs.exists(bash)).ok() ?? false { return bash }
+    }
+    ""
+}
+
+/// Deja listos el buzón y el `tmux`, que es este mismo programa con otro nombre. Sin Git para Windows no
+/// hay con qué correr los comandos y queda apagado.
+pub fn open_bridge(data: str) -> Bridge needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let off = Bridge { tried: true }
+    if !std.os.windows() { return off }
+    let bash = find_bash()
+    if bash.is_empty() { return off }
+    let root = std.path.join(data, "bridge")
+    let key = "${std.time.wall_ns()}${std.sys.Clock.now()}"
+    let mail = std.path.join(root, "box-$key")
+    let bin = std.path.join(root, "bin")
+    let shim = std.path.join(bin, "tmux.exe")
+    let .Some(me) = (try std.sys.Process.self_path()).ok() else { return off }
+    let made = try {
+        std.sys.Fs.make_dir_all(mail)?
+        std.sys.Fs.make_dir_all(bin)?
+        true
+    } catch { std.sys.IoError { .. } => false }
+    if !made { return off }
+    // Solo se vuelve a copiar si cambió: otra ventana puede estar usándolo.
+    let mine = (try std.sys.Fs.stat(me)).ok()
+    let theirs = (try std.sys.Fs.stat(shim)).ok()
+    let same = mine is .Some(m) && theirs is .Some(t) && m.len == t.len && t.modified >= m.modified
+    if !same { let _ = try std.sys.Fs.copy_file(me, shim) }
+    if !((try std.sys.Fs.exists(shim)).ok() ?? false) { return off }
+    Bridge { ready: true, tried: true, key, root, mail, bash }
+}
+
+/// Lo que ve un panel de esta máquina: para los programas está adentro de tmux.
+pub fn bridge_env(b: Bridge, pane: u64) -> Vec<(str, str)> needs { std.sys.Env } {
+    let bin = std.path.join(b.root, "bin")
+    let path = std.sys.Env.var("PATH") ?? ""
+    let out: Vec<(str, str)> = [
+        ("TMUX", "/tmp/vein/default,1,0"), ("TMUX_PANE", "%$pane"), ("VEIN_BRIDGE", b.mail.clone()),
+        ("VEIN_BRIDGE_KEY", b.key.clone()), ("PATH", "$bin;$path"),
+    ]
+    if std.sys.Env.var("CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS") is .None { out.push(("CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS", "1")) }
+    out
+}
+
+/// Cómo arranca el panel de un compañero. El comando va en un archivo: así nada lo vuelve a partir.
+pub fn member_launch(b: Bridge, m: Member) -> Launch needs { std.sys.Fs } {
+    let args: Vec<str> = ["--login", "-i"]
+    if !m.run.is_empty() {
+        let script = std.path.join(b.mail, "run-${m.pane}.sh")
+        if (try std.sys.write_text(script, "${m.run}\n")).ok() is .Some(_) {
+            args = ["--login", std.text.replace(script, "\\", "/")]
+        }
+    }
+    // Sin esto el perfil de Git Bash vuelve a la carpeta personal.
+    Launch { program: b.bash.clone(), args, env: [("CHERE_INVOKING", "1")] }
+}
+
+priv fn App.lead_of(a: App, pane: u64) -> u64 {
+    if a.member_ix(pane) is .Some(i) { a.bridge.members[i].lead } else { pane }
+}
+
+/// Si quien pide puede tocar ese panel.
+pub fn App.may_touch(a: App, from: u64, target: u64) -> bool {
+    a.member_ix(target) is .Some(i) && a.bridge.members[i].lead == a.lead_of(from)
+}
+
+priv fn App.session_of(a: App, vein: u64) -> str {
+    for (name, id) in a.bridge.sessions { if id == vein { return name.clone() } }
+    "vein"
+}
+
+priv fn App.has_session(a: App, name: str) -> bool {
+    if name == "vein" { return true }
+    for (n, id) in a.bridge.sessions { if n == name && a.vein_ix(id) is .Some(_) { return true } }
+    false
+}
+
+/// Las venas de una sesión. La de todos los días las tiene a todas.
+priv fn App.session_veins(a: App, name: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for v in 0..a.veins.len() {
+        if name == "vein" || a.session_of(a.veins[v].id) == name { out.push(v) }
+    }
+    out
+}
+
+priv fn number_of(s: str) -> Option<u64> {
+    if s.is_empty() || s.len() > 18 { return .None }
+    let n: u64 = 0
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < '0' || b > '9' { return .None }
+        n = n * 10 + (b - '0').to_u64()
+    }
+    .Some(n)
+}
+
+/// `%7` es un panel; `@3`, `sesión`, `sesión:ventana` o `sesión:ventana.panel` apuntan a una vena.
+priv fn App.target_pane(a: App, t: str, from: u64) -> Option<u64> {
+    if t.is_empty() { return .Some(from) }
+    let parts = t.split(".")
+    for p in parts {
+        let last: str = p.clone()
+        if last.contains("%") {
+            let tail = last.split("%")
+            let id = number_of(tail[tail.len() - 1].clone()) ?? 0
+            return if a.vein_of(id) is .Some(_) { .Some(id) } else { .None }
+        }
+    }
+    let halves = t.split(":")
+    let session: str = halves[0].clone()
+    if session.starts_with("=") { session = session[1..session.len()].clone() }
+    let place: str = if halves.len() > 1 { halves[1].clone() } else { "" }
+    let pick = place.split(".")
+    let window: str = pick[0].clone()
+    let at: Option<u64> = .None
+    if session.starts_with("@") {
+        at = a.vein_ix(number_of(session[1..session.len()].clone()) ?? 0)
+    } else if window.starts_with("@") {
+        at = a.vein_ix(number_of(window[1..window.len()].clone()) ?? 0)
+    } else {
+        let list = a.session_veins(if session.is_empty() { "vein" } else { session })
+        if window.is_empty() {
+            let own = a.vein_of(from)
+            for v in list { if own == .Some(v) { at = .Some(v) } }
+            if at is .None && list.len() > 0 { at = .Some(list[0]) }
+        } else {
+            let n = number_of(window)
+            for v in list { if n == .Some(v) || a.veins[v].name == window { at = .Some(v) } }
+        }
+    }
+    let .Some(v) = at else { return .None }
+    let leaves = a.veins[v].tree.leaves()
+    if pick.len() > 1 && number_of(pick[1].clone()) is .Some(n) && n < leaves.len() { return .Some(leaves[n]) }
+    let own = a.lead_of(from)
+    .Some(if a.veins[v].tree.contains(own) { own } else { a.veins[v].focus })
+}
+
+priv fn App.facts(a: App, pane: u64) -> TmuxFacts {
+    let v = a.vein_of(pane) ?? 0
+    let leaves = a.veins[v].tree.leaves()
+    let index: u64 = 0
+    for i in 0..leaves.len() { if leaves[i] == pane { index = i } }
+    let i = a.pane_ix(pane) ?? 0
+    let name: str = if a.member_ix(pane) is .Some(m) { a.bridge.members[m].name.clone() } else { "" }
+    TmuxFacts {
+        pane, window: a.veins[v].id, session: a.session_of(a.veins[v].id), window_name: a.vein_title(a.veins[v]),
+        window_index: v, window_panes: leaves.len(), pane_index: index,
+        title: if name.is_empty() { a.panes[i].title.clone() } else { move name },
+        path: a.panes[i].cwd.clone(), command: a.panes[i].command.clone(),
+        width: a.panes[i].state.term.cols(), height: a.panes[i].state.term.rows(),
+        active: a.veins[v].focus == pane, dead: a.panes[i].act.ended,
+    }
+}
+
+priv fn joined(words: [str]) -> str {
+    let out: str = ""
+    for w in words {
+        if !out.is_empty() { out.push(" ") }
+        out.push(w)
+    }
+    out
+}
+
+priv fn fail_with(text: str) -> BridgeAnswer { BridgeAnswer { code: 1, out: "", err: "$text\n" } }
+priv fn say_out(text: str) -> BridgeAnswer { BridgeAnswer { code: 0, out: text.clone(), err: "" } }
+priv fn quiet_ok() -> BridgeAnswer { say_out("") }
+
+/// Un panel nuevo del equipo de `from`, ya anotado como compañero.
+priv fn enlist(mut a: App, mut r: Rig, from: u64, run: str) -> Option<u64> {
+    if a.bridge.members.len() >= MAX_MEMBERS { return .None }
+    let pane = r.fresh_id()
+    let lead = a.lead_of(from)
+    a.bridge.members.push(Member { pane, lead, run: run.clone() })
+    .Some(pane)
+}
+
+priv fn start_member(mut a: App, mut r: Rig, pane: u64, shell: Shell, cwd: str) needs { Sys } {
+    spawn_pane(mut a, mut r, pane, shell, cwd, a.body())
+    // Sin marcas de la shell el estado se sabe por esto: con un comando, ya está trabajando.
+    if a.member_ix(pane) is .Some(m) && !a.bridge.members[m].run.is_empty() {
+        if a.pane_ix(pane) is .Some(i) { a.panes[i].act.begin(a.now) }
+    }
+}
+
+priv fn printed(a: App, c: TmuxCmd, pane: u64) -> BridgeAnswer {
+    if !c.has('P') { return quiet_ok() }
+    let fmt = c.get('F')
+    say_out("${tmux_format(if fmt.is_empty() { "#{pane_id}" } else { fmt }, a.facts(pane))}\n")
+}
+
+priv fn split_window(mut a: App, mut r: Rig, c: TmuxCmd, from: u64) -> BridgeAnswer needs { Sys } {
+    let .Some(target) = a.target_pane(c.get('t'), from) else { return fail_with("can't find pane") }
+    let .Some(v) = a.vein_of(target) else { return fail_with("can't find pane") }
+    let .Some(i) = a.pane_ix(target) else { return fail_with("can't find pane") }
+    let shell = a.panes[i].shell
+    let asked = c.get('c')
+    let cwd: str = if asked.is_empty() { a.panes[i].cwd.clone() } else { asked }
+    let .Some(fresh) = enlist(mut a, mut r, from, joined(c.rest.view_of())) else { return fail_with("no space for new pane") }
+    if v == a.active { begin_glide(mut a) }
+    // Nunca se roba el foco: quien está escribiendo sigue donde estaba.
+    let _ = a.veins[v].tree.split(target, if c.has('h') { .Right } else { .Down }, fresh)
+    start_member(mut a, mut r, fresh, shell, cwd)
+    relayout(mut a, mut r)
+    printed(a, c, fresh)
+}
+
+/// `new-session` y `new-window`: una vena aparte, sin pasar a ella.
+priv fn new_window(mut a: App, mut r: Rig, c: TmuxCmd, from: u64, session: str, name: str) -> BridgeAnswer needs { Sys } {
+    let .Some(i) = a.pane_ix(from) else { return fail_with("can't find pane") }
+    let shell = a.panes[i].shell
+    let asked = c.get('c')
+    let cwd: str = if asked.is_empty() { a.panes[i].cwd.clone() } else { asked }
+    let .Some(fresh) = enlist(mut a, mut r, from, joined(c.rest.view_of())) else { return fail_with("no space for new pane") }
+    let id = r.fresh_id()
+    a.veins.push(Vein { id, name: name.clone(), tree: Tree.single(fresh), focus: fresh })
+    a.bridge.sessions.push((session.clone(), id))
+    start_member(mut a, mut r, fresh, shell, cwd)
+    a.dirty = true
+    printed(a, c, fresh)
+}
+
+/// Pone al líder a la izquierda y a sus compañeros apilados a la derecha, todos del mismo alto.
+pub fn arrange(mut t: Tree, lead: u64, mates: [u64]) {
+    if mates.len == 0 || !t.contains(lead) { return }
+    for m in mates { let _ = t.remove(m) }
+    let _ = t.split(lead, .Right, mates[0])
+    for j in 1..mates.len {
+        let _ = t.split(mates[j - 1], .Down, mates[j])
+        let _ = t.size_split(mates[j - 1], .Down, 1.0 / (mates.len - j + 1).to_f32())
+    }
+}
+
+/// Le da a `pane` la fracción `share` de la división en la que está, si va en esa dirección.
+pub fn Tree.size_split(mut t: Tree, pane: u64, dir: Dir, share: f32) -> bool {
+    for i in 0..t.nodes.len() {
+        let .Split { dir: d, a, b, .. } = t.nodes[i] else { continue }
+        if d != dir { continue }
+        if t.nodes[a] == Node.Leaf(pane) { t.nodes[i] = .Split { dir: d, ratio: share, a, b }; return true }
+        if t.nodes[b] == Node.Leaf(pane) { t.nodes[i] = .Split { dir: d, ratio: 1.0 - share, a, b }; return true }
+    }
+    false
+}
+
+priv fn select_layout(mut a: App, mut r: Rig, c: TmuxCmd, from: u64) -> BridgeAnswer needs { Sys } {
+    let .Some(target) = a.target_pane(c.get('t'), from) else { return fail_with("can't find window") }
+    let .Some(v) = a.vein_of(target) else { return fail_with("can't find window") }
+    let lead = a.lead_of(from)
+    let mates: Vec<u64> = []
+    for id in a.veins[v].tree.leaves() { if a.may_touch(from, id) { mates.push(id) } }
+    if v == a.active { begin_glide(mut a) }
+    arrange(mut a.veins[v].tree, lead, mates.view_of())
+    relayout(mut a, mut r)
+    quiet_ok()
+}
+
+priv fn resize_pane(mut a: App, mut r: Rig, c: TmuxCmd, from: u64) -> BridgeAnswer needs { Sys } {
+    let .Some(target) = a.target_pane(c.get('t'), from) else { return fail_with("can't find pane") }
+    let .Some(v) = a.vein_of(target) else { return fail_with("can't find pane") }
+    for dir in [Dir.Right, Dir.Down] {
+        let value = c.get(if dir is .Right { 'x' } else { 'y' })
+        // Solo porcentajes: las columnas dependen de un tamaño que el agente no conoce bien.
+        if !value.ends_with("%") { continue }
+        if number_of(value[0..value.len() - 1].clone()) is .Some(n) && n >= 10 && n <= 90 {
+            let _ = a.veins[v].tree.size_split(target, dir, n.to_f32() / 100.0)
+        }
+    }
+    relayout(mut a, mut r)
+    quiet_ok()
+}
+
+priv fn set_option(mut a: App, c: TmuxCmd, from: u64) -> BridgeAnswer {
+    if c.rest.is_empty() { return quiet_ok() }
+    let target = a.target_pane(c.get('t'), from) ?? from
+    let name: str = c.rest[0].clone()
+    let value = if c.rest.len() > 1 { joined(c.rest.view_of()[1..c.rest.len()]) } else { "" }
+    let i: u64 = 0
+    while i < a.bridge.options.len() {
+        if a.bridge.options[i].0 == target && a.bridge.options[i].1 == name { let _ = try a.bridge.options.remove(i) } else { i += 1 }
+    }
+    if c.has('u') { return quiet_ok() }
+    if name.contains("border") && a.may_touch(from, target) && a.member_ix(target) is .Some(m) {
+        let color = tmux_color(value, a.prefs.preset())
+        if color != 0 { a.bridge.members[m].color = color; a.dirty = true }
+    }
+    if a.bridge.options.len() < 256 { a.bridge.options.push((target, move name, move value)) }
+    quiet_ok()
+}
+
+priv fn show_options(a: App, c: TmuxCmd, from: u64) -> BridgeAnswer {
+    let target = a.target_pane(c.get('t'), from) ?? from
+    let name: str = if c.rest.is_empty() { "" } else { c.rest[0].clone() }
+    let bare = c.has('v')
+    if name == "default-shell" { return say_out(if bare { "/bin/sh\n" } else { "default-shell /bin/sh\n" }) }
+    let out: str = ""
+    for (pane, n, value) in a.bridge.options {
+        if pane != target || !name.is_empty() && n != name { continue }
+        out.push(if bare { "$value\n" } else { "$n $value\n" })
+    }
+    say_out(out)
+}
+
+priv fn capture(a: App, c: TmuxCmd, from: u64) -> BridgeAnswer {
+    let .Some(target) = a.target_pane(c.get('t'), from) else { return fail_with("can't find pane") }
+    if target != from && !a.may_touch(from, target) { return fail_with("not a pane of this team") }
+    let .Some(i) = a.pane_ix(target) else { return fail_with("can't find pane") }
+    let out: str = ""
+    for y in 0..a.panes[i].state.term.rows() {
+        out.push(a.panes[i].state.term.row_text(y).trim_end())
+        out.push("\n")
+    }
+    say_out(out)
+}
+
+priv fn run_tmux(mut a: App, mut r: Rig, c: TmuxCmd, from: u64) -> BridgeAnswer needs { Sys } {
+    let t = c.get('t')
+    match c.name {
+        "display-message" => {
+            let .Some(target) = a.target_pane(t, from) else { return fail_with("can't find pane") }
+            if !c.has('p') { return quiet_ok() }
+            let fmt = if c.get('F').is_empty() { joined(c.rest.view_of()) } else { c.get('F') }
+            say_out("${tmux_format(fmt, a.facts(target))}\n")
+        }
+        "list-panes" => {
+            let .Some(target) = a.target_pane(t, from) else { return fail_with("can't find window") }
+            let .Some(v) = a.vein_of(target) else { return fail_with("can't find window") }
+            let fmt = if c.get('F').is_empty() { "#{pane_index}: [#{pane_width}x#{pane_height}] #{pane_id}" } else { c.get('F') }
+            let veins: Vec<u64> = if c.has('s') { a.session_veins(a.session_of(a.veins[v].id)) } else { [v] }
+            let out: str = ""
+            for w in veins { for id in a.veins[w].tree.leaves() { out.push("${tmux_format(fmt, a.facts(id))}\n") } }
+            say_out(out)
+        }
+        "list-windows" => {
+            let halves = t.split(":")
+            let session: str = if t.is_empty() { a.session_of(a.veins[a.vein_of(from) ?? 0].id) } else { halves[0].clone() }
+            if !a.has_session(session) { return fail_with("can't find session: $session") }
+            let fmt = if c.get('F').is_empty() { "#{window_index}: #{window_name} (#{window_panes} panes)" } else { c.get('F') }
+            let out: str = ""
+            for w in a.session_veins(session) { out.push("${tmux_format(fmt, a.facts(a.veins[w].focus))}\n") }
+            say_out(out)
+        }
+        "list-sessions" => {
+            let out: str = "vein: ${a.veins.len()} windows\n"
+            for (name, id) in a.bridge.sessions { if a.vein_ix(id) is .Some(_) { out.push("$name: 1 windows\n") } }
+            say_out(out)
+        }
+        "has-session" => {
+            let halves = t.split(":")
+            let name: str = halves[0].clone()
+            if name.starts_with("=") { name = name[1..name.len()].clone() }
+            if a.has_session(name) { quiet_ok() } else { fail_with("can't find session: $name") }
+        }
+        "new-session" => {
+            let name: str = if c.get('s').is_empty() { "vein-team" } else { c.get('s') }
+            if a.has_session(name) { return fail_with("duplicate session: $name") }
+            new_window(mut a, mut r, c, from, name, name)
+        }
+        "new-window" => {
+            let halves = t.split(":")
+            let session: str = if halves[0].is_empty() { "vein" } else { halves[0].clone() }
+            if !a.has_session(session) { return fail_with("can't find session: $session") }
+            new_window(mut a, mut r, c, from, session, c.get('n'))
+        }
+        "split-window" => split_window(mut a, mut r, c, from),
+        "send-keys" => {
+            let .Some(target) = a.target_pane(t, from) else { return fail_with("can't find pane") }
+            if !a.may_touch(from, target) { return fail_with("not a pane of this team") }
+            let bytes = tmux_keys(c.rest.view_of(), c.has('l'))
+            send(mut r, target, bytes.view_of())
+            if bytes.contains(13) && a.pane_ix(target) is .Some(i) { a.panes[i].act.begin(a.now) }
+            quiet_ok()
+        }
+        "respawn-pane" => {
+            let .Some(target) = a.target_pane(t, from) else { return fail_with("can't find pane") }
+            if !a.may_touch(from, target) { return fail_with("not a pane of this team") }
+            let .Some(m) = a.member_ix(target) else { return fail_with("can't find pane") }
+            let .Some(i) = a.pane_ix(target) else { return fail_with("can't find pane") }
+            if !c.rest.is_empty() { a.bridge.members[m].run = joined(c.rest.view_of()) }
+            if c.get('c').len() > 0 { a.panes[i].cwd = c.get('c') }
+            respawn(mut a, mut r, i)
+            if !a.bridge.members[m].run.is_empty() { a.panes[i].act.begin(a.now) }
+            quiet_ok()
+        }
+        "kill-pane" => {
+            let .Some(target) = a.target_pane(t, from) else { return fail_with("can't find pane") }
+            if !a.may_touch(from, target) { return fail_with("not a pane of this team") }
+            close_pane(mut a, mut r, target)
+            quiet_ok()
+        }
+        "kill-session" | "kill-window" => {
+            let .Some(target) = a.target_pane(t, from) else { return fail_with("can't find window") }
+            let .Some(v) = a.vein_of(target) else { return fail_with("can't find window") }
+            let gone: Vec<u64> = []
+            for id in a.veins[v].tree.leaves() { if a.may_touch(from, id) { gone.push(id) } }
+            for id in gone { close_pane(mut a, mut r, id) }
+            quiet_ok()
+        }
+        "select-pane" => {
+            let .Some(target) = a.target_pane(t, from) else { return fail_with("can't find pane") }
+            if a.may_touch(from, target) && a.member_ix(target) is .Some(m) {
+                if c.has('T') { a.bridge.members[m].name = c.get('T') }
+                let color = tmux_color(c.get('P'), a.prefs.preset())
+                if color != 0 { a.bridge.members[m].color = color }
+                a.dirty = true
+            }
+            quiet_ok()
+        }
+        "select-layout" => select_layout(mut a, mut r, c, from),
+        "resize-pane" => resize_pane(mut a, mut r, c, from),
+        "set-option" => set_option(mut a, c, from),
+        "show-options" => show_options(a, c, from),
+        "capture-pane" => capture(a, c, from),
+        "refresh-client" | "wait-for" | "start-server" => quiet_ok(),
+        _ => fail_with("unknown command: ${c.name}"),
+    }
+}
+
+/// Qué se pidió, sin lo escrito ni lo que se corre: eso puede llevar secretos.
+priv fn note(root: str, pane: u64, c: TmuxCmd, code: u64) needs { std.sys.Fs } {
+    let path = std.path.join(root, "bridge.log")
+    let line: str = "%$pane ${c.name}"
+    for f in c.flags { line.push(" -"); line.push(std.text.from_scalar(f.letter.to_u32())) }
+    line.push(" => $code\n")
+    let big = (try std.sys.Fs.stat(path)).ok() is .Some(st) && st.len > LOG_MAX
+    if big { let _ = try std.sys.Fs.remove(path) }
+    let _ = try {
+        let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .Append, 0x180)?
+        let wrote = (try std.sys.Fs.write_all(fd, std.bytes.of_str(line).view_of())).ok() is .Some(_)
+        std.sys.Fs.close(move fd)?
+        wrote
+    }
+}
+
+/// Contesta un pedido completo, que puede traer varios comandos.
+pub fn answer_tmux(mut a: App, mut r: Rig, ask: BridgeAsk) -> BridgeAnswer needs { Sys } {
+    let from = if ask.pane.starts_with("%") { number_of(ask.pane[1..ask.pane.len()].clone()) ?? 0 } else { 0 }
+    if a.vein_of(from) is .None || a.pane_ix(from) is .None { return fail_with("no current pane") }
+    let total = BridgeAnswer { code: 0, out: "", err: "" }
+    for c in parse_tmux(ask.args.view_of()) {
+        let got = run_tmux(mut a, mut r, c, from)
+        note(a.bridge.root, from, c, got.code)
+        total.out.push(got.out)
+        total.err.push(got.err)
+        if got.code != 0 { total.code = got.code; break }
+    }
+    total
+}
+
+/// Mira el buzón. Con el puente apagado no hace nada.
+pub fn pump_bridge(mut a: App, mut r: Rig) needs { Sys } {
+    if !a.bridge.ready {
+        if a.prefs.agent_panes && !a.bridge.tried {
+            a.bridge = open_bridge(a.data)
+            if !a.bridge.ready { toast(mut a, a.t("Agent panes need Git for Windows")) }
+        }
+        return
+    }
+    if elapsed(a.bridge.looked_ns, a.now) < LOOK_EVERY_NS { return }
+    a.bridge.looked_ns = a.now
+    let found = (try std.sys.Fs.list(a.bridge.mail)).ok() ?? Vec.new<std.sys.DirEntry>()
+    for e in found {
+        if !e.name.ends_with(".ask") { continue }
+        let path = std.path.join(a.bridge.mail, e.name)
+        let read = (try std.sys.Fs.read_text(path)).ok()
+        let _ = try std.sys.Fs.remove(path)
+        let .Some(text) = read else { continue }
+        let .Some(ask) = (try std.json.decode<BridgeAsk>(text)).ok() else { continue }
+        if ask.key != a.bridge.key { continue }
+        let got = answer_tmux(mut a, mut r, ask)
+        let stem: str = e.name[0..e.name.len() - 4].clone()
+        let tmp = std.path.join(a.bridge.mail, "$stem.tmp")
+        let _ = try {
+            std.sys.write_text(tmp, std.json.encode(got))?
+            std.sys.Fs.rename(tmp, std.path.join(a.bridge.mail, "$stem.ans"))?
+            true
+        }
+    }
+}
+
+/// Saca el buzón de esta ventana.
+pub fn close_bridge(b: Bridge) needs { std.sys.Fs } {
+    if b.ready { let _ = try std.sys.Fs.remove_tree(b.mail) }
+}
+
+/// La vena sin los paneles de compañeros, que mueren con su agente. `.None` si no queda nada.
+pub fn App.without_members(a: App, v: Vein) -> Option<Vein> {
+    let tree = Tree { nodes: v.tree.nodes.clone(), root: v.tree.root }
+    let focus = v.focus
+    for id in v.tree.leaves() {
+        if a.member_ix(id) is .None { continue }
+        if !tree.remove(id) { return .None }
+    }
+    if !tree.contains(focus) { focus = tree.leaves()[0] }
+    .Some(Vein { id: v.id, name: v.name.clone(), tree: move tree, focus })
+}
