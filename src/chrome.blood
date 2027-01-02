@@ -48,6 +48,7 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
             .None => {}
             .Palette => draw_palette(a, mut v, lit, a.t("Search a command or a vein"), a.t("No command with that name")),
             .Closed => draw_palette(a, mut v, lit, a.t("Reopen a closed vein"), a.t("No closed veins")),
+            .Sessions => draw_palette(a, mut v, lit, a.t("Resume a Claude Code or Codex session"), a.t("No saved sessions")),
             .Folder => draw_palette(a, mut v, lit, a.t("Folder for the new vein"), a.t("That folder does not exist")),
             .Usage | .Files | .Settings => {}
             .Connect => draw_palette(a, mut v, lit, a.t("Session or user@host:port"), a.t("Write an address like user@host")),
@@ -460,6 +461,7 @@ priv fn draw_palette(a: App, mut v: ui.View<Msg>, seen: f32, hint: str, none: st
 priv fn draw_hit(a: App, mut v: ui.View<Msg>, i: u64) {
     let (title, keys): (str, str) = match a.hits[i] {
         .Command(c) => (a.commands[c].title.clone(), a.commands[c].keys.clone()),
+        .Past(n) => { let p = a.past[n].clone(); let room = std.f32.min(560.0, a.win_w - 32.0) - 250.0; (clip(mut v, p.title, ui.Font.sized(a.look.font + 0.5, UI_REGULAR), room), "${if p.agent is .Claude { "Claude" } else { "Codex" }} · ${folder_name(p.cwd)} · ${ago(if a.wall > p.secs { a.wall - p.secs } else { 0 })}") },
         .Closed(n) => (a.closed[n].title.clone(), if a.closed[n].panes.len() > 0 { short_path(a.closed[n].panes[0].cwd, a.home, 36) } else { "" }),
         .Dir(n) => (short_path(a.dirs[n], a.home, 52), if i == a.picked { a.t("Tab enters, Enter opens") } else { "" }),
         .Host(n) => (a.hosts[n].title(), a.hosts[n].address()),

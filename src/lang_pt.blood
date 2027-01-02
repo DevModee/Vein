@@ -1,7 +1,7 @@
 /// Portugués de Brasil. La clave es el texto en inglés, tal como está en el código.
 namespace vein
 
-pub const PORTUGUESE: [(str, str); 695] = [
+pub const PORTUGUESE: [(str, str); 709] = [
     ("Accent", "Destaque"),
     ("All", "Todas"),
     ("Animations", "Animações"),
@@ -120,6 +120,13 @@ pub const PORTUGUESE: [(str, str); 695] = [
     ("Interface size", "Tamanho da interface"),
     ("Language", "Idioma"),
     ("Ligatures", "Ligaduras"),
+    ("Resume an agent session", "Retomar uma sessão de agente"),
+    ("Resume agent", "Retomar agente"),
+    ("Resume a Claude Code or Codex session", "Retomar uma sessão do Claude Code ou Codex"),
+    ("No saved sessions", "Nenhuma sessão salva"),
+    ("That folder is gone: {}", "Essa pasta não existe mais: {}"),
+    ("ClearType text", "Texto com ClearType"),
+    ("Colored edges sharpen letters on some screens. Uses about 50 MB more. Applies when Vein opens again.", "Bordas coloridas que afinam as letras em algumas telas. Usa cerca de 50 MB a mais. Vale quando o Vein abrir de novo."),
     ("Line height", "Altura da linha"),
     ("Lines to remember", "Linhas a lembrar"),
     ("PowerShell suggestions", "Sugestões no PowerShell"),
@@ -697,4 +704,11 @@ pub const PORTUGUESE: [(str, str); 695] = [
     ("Behind the version number, while this window has focus.", "Atrás do número da versão, enquanto a janela está em foco."),
     ("Both sides of the drawing", "Os dois lados do desenho"),
     ("Neither side is left empty anymore.", "Nenhum lado fica mais vazio."),
+    ("Claude Code and Codex conversations, one shortcut away.", "Conversas do Claude Code e do Codex, a um atalho."),
+    ("Lighter on memory", "Usa menos memória"),
+    ("About 50 MB less. ClearType is now a choice in Settings.", "Cerca de 50 MB a menos. O ClearType agora se escolhe nos Ajustes."),
+    ("Quieter when idle", "Mais calma em repouso"),
+    ("Much less processor while nothing happens.", "Muito menos processador quando nada acontece."),
+    ("The taskbar lets you know", "A barra de tarefas avisa"),
+    ("It flashes when an agent waits and you are elsewhere.", "Ela pisca quando um agente espera e você está em outro lugar."),
 ]

@@ -1,7 +1,7 @@
 /// Alemán. La clave es el texto en inglés, tal como está en el código.
 namespace vein
 
-pub const GERMAN: [(str, str); 695] = [
+pub const GERMAN: [(str, str); 709] = [
     ("Accent", "Akzent"),
     ("All", "Alle"),
     ("Animations", "Animationen"),
@@ -120,6 +120,13 @@ pub const GERMAN: [(str, str); 695] = [
     ("Interface size", "Größe der Oberfläche"),
     ("Language", "Sprache"),
     ("Ligatures", "Ligaturen"),
+    ("Resume an agent session", "Agentensitzung fortsetzen"),
+    ("Resume agent", "Agent fortsetzen"),
+    ("Resume a Claude Code or Codex session", "Claude-Code- oder Codex-Sitzung fortsetzen"),
+    ("No saved sessions", "Keine gespeicherten Sitzungen"),
+    ("That folder is gone: {}", "Dieser Ordner ist nicht mehr da: {}"),
+    ("ClearType text", "ClearType-Schrift"),
+    ("Colored edges sharpen letters on some screens. Uses about 50 MB more. Applies when Vein opens again.", "Farbige Kanten für schärfere Buchstaben auf manchen Bildschirmen. Braucht etwa 50 MB mehr. Gilt ab dem nächsten Öffnen von Vein."),
     ("Line height", "Zeilenhöhe"),
     ("Lines to remember", "Gespeicherte Zeilen"),
     ("PowerShell suggestions", "PowerShell-Vorschläge"),
@@ -697,4 +704,11 @@ pub const GERMAN: [(str, str); 695] = [
     ("Behind the version number, while this window has focus.", "Hinter der Versionsnummer, solange das Fenster den Fokus hat."),
     ("Both sides of the drawing", "Beide Seiten der Zeichnung"),
     ("Neither side is left empty anymore.", "Keine Seite bleibt mehr leer."),
+    ("Claude Code and Codex conversations, one shortcut away.", "Claude-Code- und Codex-Gespräche, einen Tastendruck entfernt."),
+    ("Lighter on memory", "Weniger Speicher"),
+    ("About 50 MB less. ClearType is now a choice in Settings.", "Etwa 50 MB weniger. ClearType wählt man jetzt in den Einstellungen."),
+    ("Quieter when idle", "Ruhiger im Leerlauf"),
+    ("Much less processor while nothing happens.", "Viel weniger Prozessorlast, wenn nichts passiert."),
+    ("The taskbar lets you know", "Die Taskleiste sagt Bescheid"),
+    ("It flashes when an agent waits and you are elsewhere.", "Sie blinkt, wenn ein Agent wartet und du woanders bist."),
 ]

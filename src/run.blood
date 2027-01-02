@@ -663,6 +663,16 @@ pub fn close_vein(mut a: App, mut r: Rig, id: u64) needs { Sys } {
     relayout(mut a, mut r)
 }
 
+/// Abre una vena en la carpeta de la sesión y le escribe el comando que la retoma.
+pub fn resume_past(mut a: App, mut r: Rig, p: Past) needs { Sys } {
+    if !((try std.sys.Fs.exists(p.cwd)).ok() ?? false) { toast(mut a, a.t1("That folder is gone: {}", p.cwd)); return }
+    // Las sesiones son las de este equipo: dentro de WSL el programa no las encontraría.
+    let shell = a.start_shell() ?? a.shells[0].shell
+    new_vein(mut a, mut r, if shell is .Wsl { a.shells[0].shell } else { shell }, p.cwd)
+    let line: str = "${resume_command(p.agent, p.id)}\r"
+    send(mut r, a.veins[a.active].focus, std.bytes.of_str(line).view_of())
+}
+
 pub fn new_vein(mut a: App, mut r: Rig, shell: Shell, cwd: str) needs { Sys } {
     a.cmd.keys = false
     let pane = r.fresh_id()

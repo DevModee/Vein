@@ -1,7 +1,7 @@
 /// Francés. La clave es el texto en inglés, tal como está en el código.
 namespace vein
 
-pub const FRENCH: [(str, str); 695] = [
+pub const FRENCH: [(str, str); 709] = [
     ("Accent", "Accent"),
     ("All", "Tous"),
     ("Animations", "Animations"),
@@ -120,6 +120,13 @@ pub const FRENCH: [(str, str); 695] = [
     ("Interface size", "Taille de l’interface"),
     ("Language", "Langue"),
     ("Ligatures", "Ligatures"),
+    ("Resume an agent session", "Reprendre une session d’agent"),
+    ("Resume agent", "Reprendre un agent"),
+    ("Resume a Claude Code or Codex session", "Reprendre une session Claude Code ou Codex"),
+    ("No saved sessions", "Aucune session enregistrée"),
+    ("That folder is gone: {}", "Ce dossier n’existe plus : {}"),
+    ("ClearType text", "Texte ClearType"),
+    ("Colored edges sharpen letters on some screens. Uses about 50 MB more. Applies when Vein opens again.", "Des bords colorés qui affinent les lettres sur certains écrans. Environ 50 Mo de plus. S’applique à la prochaine ouverture de Vein."),
     ("Line height", "Hauteur de ligne"),
     ("Lines to remember", "Lignes à conserver"),
     ("PowerShell suggestions", "Suggestions PowerShell"),
@@ -697,4 +704,11 @@ pub const FRENCH: [(str, str); 695] = [
     ("Behind the version number, while this window has focus.", "Derrière le numéro de version, tant que la fenêtre est active."),
     ("Both sides of the drawing", "Les deux côtés du dessin"),
     ("Neither side is left empty anymore.", "Aucun côté ne reste vide."),
+    ("Claude Code and Codex conversations, one shortcut away.", "Vos conversations Claude Code et Codex, à un raccourci."),
+    ("Lighter on memory", "Moins de mémoire"),
+    ("About 50 MB less. ClearType is now a choice in Settings.", "Environ 50 Mo de moins. ClearType se choisit dans les réglages."),
+    ("Quieter when idle", "Plus calme au repos"),
+    ("Much less processor while nothing happens.", "Bien moins de processeur quand rien ne se passe."),
+    ("The taskbar lets you know", "La barre des tâches vous prévient"),
+    ("It flashes when an agent waits and you are elsewhere.", "Elle clignote quand un agent attend et que vous êtes ailleurs."),
 ]

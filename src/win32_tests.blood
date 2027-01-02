@@ -1,0 +1,8 @@
+namespace vein
+
+test "la barra titila solo cuando alguien más se pone a esperar" {
+    assert newly_waiting("iw", "ie") && newly_waiting("ei", "ee")
+    assert !newly_waiting("ie", "ie") && !newly_waiting("ee", "ei") && !newly_waiting("", "iw")
+    let info = flash_info(0x1_0000_0002u64)
+    assert info[0] == 32 && info[2] == 2 && info[3] == 1
+}

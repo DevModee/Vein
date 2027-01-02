@@ -1,7 +1,7 @@
 /// Español. La clave es el texto en inglés, tal como está en el código.
 namespace vein
 
-pub const SPANISH: [(str, str); 695] = [
+pub const SPANISH: [(str, str); 709] = [
     ("Accent", "Acento"),
     ("All", "Todas"),
     ("Animations", "Animaciones"),
@@ -120,6 +120,13 @@ pub const SPANISH: [(str, str); 695] = [
     ("Interface size", "Tamaño de la interfaz"),
     ("Language", "Idioma"),
     ("Ligatures", "Ligaduras"),
+    ("Resume an agent session", "Retomar una sesión de agente"),
+    ("Resume agent", "Retomar agente"),
+    ("Resume a Claude Code or Codex session", "Retomar una sesión de Claude Code o Codex"),
+    ("No saved sessions", "No hay sesiones guardadas"),
+    ("That folder is gone: {}", "Esa carpeta ya no está: {}"),
+    ("ClearType text", "Texto con ClearType"),
+    ("Colored edges sharpen letters on some screens. Uses about 50 MB more. Applies when Vein opens again.", "Bordes de color que afinan las letras en algunas pantallas. Usa unos 50 MB más. Se aplica al volver a abrir Vein."),
     ("Line height", "Alto de línea"),
     ("Lines to remember", "Líneas para recordar"),
     ("PowerShell suggestions", "Sugerencias en PowerShell"),
@@ -697,4 +704,11 @@ pub const SPANISH: [(str, str); 695] = [
     ("Behind the version number, while this window has focus.", "Detrás del número de versión, mientras la ventana tiene el foco."),
     ("Both sides of the drawing", "Los dos lados del dibujo"),
     ("Neither side is left empty anymore.", "Ya no queda ningún costado vacío."),
+    ("Claude Code and Codex conversations, one shortcut away.", "Tus conversaciones de Claude Code y Codex, a un atajo."),
+    ("Lighter on memory", "Gasta menos memoria"),
+    ("About 50 MB less. ClearType is now a choice in Settings.", "Unos 50 MB menos. ClearType ahora se elige en Ajustes."),
+    ("Quieter when idle", "Más tranquila en reposo"),
+    ("Much less processor while nothing happens.", "Mucho menos procesador cuando no pasa nada."),
+    ("The taskbar lets you know", "La barra de tareas te avisa"),
+    ("It flashes when an agent waits and you are elsewhere.", "Titila cuando un agente espera y estás en otra cosa."),
 ]

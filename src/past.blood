@@ -1,0 +1,175 @@
+/// Las conversaciones guardadas de Claude Code y Codex, para retomarlas desde la paleta.
+namespace vein
+
+/// Cuántas se ofrecen.
+priv const OFFERED: u64 = 60
+/// Lo que se lee de cada punta de un registro.
+priv const LOG_PART: u64 = 65536
+priv const TITLE_MAX: u64 = 90
+
+pub struct Past {
+    pub agent: Agent,
+    pub id: str,
+    pub cwd: str,
+    pub title: str,
+    /// Última vez que se escribió, en segundos desde 1970.
+    pub secs: u64,
+}
+
+/// Texto de la primera o la última vez que aparece `key`, que termina en la comilla que lo abre.
+priv fn value(buf: [u8], key: [u8], last: bool) -> Option<str> {
+    let found: Option<str> = .None
+    let from: u64 = 0
+    while from < buf.len {
+        let at = std.bytes.find(buf, from, buf.len, key)
+        if at + key.len > buf.len { break }
+        let start = at + key.len
+        let end = start
+        while end < buf.len && buf[end] != '"' { end += if buf[end] == '\\' { 2 } else { 1 } }
+        if end >= buf.len { break }
+        from = end + 1
+        let quoted: str = "\"${std.text.from_utf8_lossy(buf[start..end])}\""
+        let .Some(t) = (try std.json.decode<str>(quoted)).ok() else { continue }
+        // Los avisos que agrega el programa empiezan con una etiqueta: no son lo que escribió la persona.
+        if t.trim().is_empty() || t.trim().starts_with("<") { continue }
+        found = .Some(move t)
+        if !last { break }
+    }
+    found
+}
+
+/// Un solo renglón, sin pasarse de largo.
+priv fn one_line(text: str) -> str {
+    let out: str = ""
+    let n: u64 = 0
+    for c in text.trim().chars() {
+        if n >= TITLE_MAX { out.push("…"); break }
+        out.push(std.text.from_scalar(if c == '\n' || c == '\r' || c == '\t' { ' ' } else { c }))
+        n += 1
+    }
+    out
+}
+
+/// Título y carpeta de un registro de Claude Code, a partir de su principio y su final.
+pub fn claude_past(head: [u8], tail: [u8]) -> Option<(str, str)> {
+    let cwd = value(head, "\"cwd\":\"", false) ?? value(tail, "\"cwd\":\"", false) ?? ""
+    let title = value(tail, "\"customTitle\":\"", true) ?? value(head, "\"customTitle\":\"", true)
+        ?? value(tail, "\"aiTitle\":\"", true) ?? value(head, "\"aiTitle\":\"", true)
+        ?? value(head, "\"role\":\"user\",\"content\":\"", false)
+        ?? value(head, "\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"", false)
+        ?? value(tail, "\"lastPrompt\":\"", true) ?? ""
+    if cwd.is_empty() || title.is_empty() { return .None }
+    .Some((one_line(title), move cwd))
+}
+
+/// Número y carpeta de un registro de Codex. Los de sus subagentes no se retoman.
+pub fn codex_past(head: [u8]) -> Option<(str, str)> {
+    let first = head[0..std.bytes.find_byte(head, 0, head.len, '\n')]
+    if std.bytes.find(first, 0, first.len, "\"subagent\"") < first.len { return .None }
+    let id = value(first, "\"session_id\":\"", false) ?? value(first, "\"id\":\"", false) ?? ""
+    if id.is_empty() { return .None }
+    let .Some(cwd) = value(first, "\"cwd\":\"", false) else { return .None }
+    .Some((move id, move cwd))
+}
+
+/// El número viaja en un comando: solo se acepta con la forma que usan los dos programas.
+pub fn safe_session(id: str) -> bool {
+    if id.is_empty() || id.len() > 64 || id.starts_with("-") { return false }
+    for c in id.chars() {
+        if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '-' || c == '_') { return false }
+    }
+    true
+}
+
+pub fn resume_command(agent: Agent, id: str) -> str {
+    match agent { .Claude => "claude --resume $id", .Codex => "codex resume $id" }
+}
+
+/// Hace cuánto, en la unidad más grande que entra.
+pub fn ago(secs: u64) -> str {
+    if secs < 3600 { "${std.num.max<u64>(1, secs / 60)} min" }
+    else if secs < 86400 { "${secs / 3600} h" }
+    else { "${secs / 86400} d" }
+}
+
+/// El último tramo de una carpeta, que es como se la reconoce.
+pub fn folder_name(path: str) -> str {
+    let last: str = ""
+    let now: str = ""
+    for c in path.chars() {
+        if c != '/' && c != '\\' { now.push(std.text.from_scalar(c)) }
+        else if !now.is_empty() { last = move now; now = "" }
+    }
+    if !now.is_empty() { now } else if !last.is_empty() { last } else { path.clone() }
+}
+
+priv struct AgentLog { path: str, name: str, codex: bool, secs: u64 }
+
+priv fn logs_in(root: str, codex: bool, mut out: Vec<AgentLog>) needs { std.sys.Fs } {
+    let dirs: Vec<(str, u64)> = [(root.clone(), 0u64)]
+    while dirs.len() > 0 {
+        let .Some((dir, depth)) = (try dirs.pop()).ok() else { break }
+        let .Some(list) = (try std.sys.Fs.list(dir)).ok() else { continue }
+        for e in list {
+            let path = "$dir/${e.name}"
+            // Claude guarda los subagentes un piso más abajo de cada proyecto; Codex ordena por año, mes y día.
+            if e.kind is .Dir { if depth < (if codex { 3u64 } else { 1u64 }) { dirs.push((path, depth + 1)) }; continue }
+            if !e.name.ends_with(".jsonl") { continue }
+            let .Some(st) = (try std.sys.Fs.stat(path)).ok() else { continue }
+            out.push(AgentLog { path, name: e.name.clone(), codex, secs: secs_of(st.modified) })
+        }
+    }
+}
+
+priv fn part(path: str, at: u64) -> std.bytes.Bytes needs { std.sys.Fs } {
+    let data = std.bytes.Bytes.with_capacity(LOG_PART)
+    let _ = try read_part(path, at, LOG_PART, mut data)
+    data
+}
+
+/// Los nombres que Codex les pone a sus sesiones.
+priv fn codex_name(index: [u8], id: str) -> Option<str> {
+    let key: str = "\"id\":\"$id\""
+    let at = std.bytes.find(index, 0, index.len, key)
+    if at >= index.len { return .None }
+    let end = std.bytes.find_byte(index, at, index.len, '\n')
+    value(index[at..end], "\"thread_name\":\"", true)
+}
+
+/// Las sesiones más nuevas de los dos programas.
+pub fn list_past(home: str) -> Vec<Past> needs { std.sys.Fs, std.sys.Env } {
+    let claude: str = (std.sys.Env.var("CLAUDE_CONFIG_DIR") ?? "$home/.claude").clone()
+    let codex: str = (std.sys.Env.var("CODEX_HOME") ?? "$home/.codex").clone()
+    let logs: Vec<AgentLog> = []
+    logs_in("$claude/projects", false, mut logs)
+    logs_in("$codex/sessions", true, mut logs)
+    let index = (try std.sys.Fs.read_text("$codex/session_index.jsonl")).ok() ?? ""
+    let out: Vec<Past> = []
+    let used = std.buf.filled<bool>(logs.len(), false)
+    while out.len() < OFFERED {
+        let best: Option<u64> = .None
+        for i in 0..logs.len() {
+            if used[i] { continue }
+            if best is .Some(b) && logs[b].secs >= logs[i].secs { continue }
+            best = .Some(i)
+        }
+        let .Some(i) = best else { break }
+        used[i] = true
+        let head = part(logs[i].path, 0)
+        if logs[i].codex {
+            let .Some((id, cwd)) = codex_past(head.view_of()) else { continue }
+            let title = codex_name(index, id) ?? value(head.view_of(), "\"type\":\"user_message\",\"message\":\"", false) ?? ""
+            if title.is_empty() || !safe_session(id) { continue }
+            out.push(Past { agent: .Codex, id: move id, cwd: move cwd, title: one_line(title), secs: logs[i].secs })
+        } else {
+            let size = (try std.sys.Fs.stat(logs[i].path)).ok()
+            let at = if size is .Some(s) && s.len > LOG_PART { s.len - LOG_PART } else { 0 }
+            let tail = part(logs[i].path, at)
+            let .Some((title, cwd)) = claude_past(head.view_of(), tail.view_of()) else { continue }
+            let id: str = logs[i].name[0..logs[i].name.len() - 6].clone()
+            if !safe_session(id) { continue }
+            out.push(Past { agent: .Claude, id: move id, cwd: move cwd, title: move title, secs: logs[i].secs })
+        }
+    }
+    out
+}

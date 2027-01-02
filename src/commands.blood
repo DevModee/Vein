@@ -7,6 +7,8 @@ pub enum Action {
     NewVeinIn(Shell),
     OpenIn,
     Closed,
+    /// Retomar una conversación de Claude Code o Codex.
+    Resume,
     CloseVein,
     RenameVein,
     NextVein,
@@ -84,7 +86,7 @@ pub fn Action.id(a: Action) -> str {
 }
 
 /// Comandos fijos, en el orden en que los muestra la paleta sin texto: título, atajo y atajo en macOS.
-priv const CATALOG: [(Action, str, str, str); 53] = [
+priv const CATALOG: [(Action, str, str, str); 54] = [
     (.NewVein, "New vein", "Ctrl+Shift+T", "⌘T"),
     (.OpenIn, "New vein in a folder", "Ctrl+Shift+O", "⌘O"),
     (.Closed, "Reopen a closed vein", "Ctrl+Shift+H", "⇧⌘H"),
@@ -136,6 +138,7 @@ priv const CATALOG: [(Action, str, str, str); 53] = [
     (.ClosePane, "Close pane", "Ctrl+Shift+W", "⌘W"),
     (.CloseVein, "Close vein", "", "⌃⌘W"),
     (.Palette, "Command palette", "Ctrl+Shift+P", "⇧⌘P"),
+    (.Resume, "Resume an agent session", "Ctrl+Shift+A", "⇧⌘A"),
     (.WhatsNew, "What's new", "", ""),
     (.Quit, "Quit Vein", "", "⌘Q"),
 ]

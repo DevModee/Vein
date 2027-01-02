@@ -9,7 +9,7 @@ priv const CYCLE_NS: u64 = 1_060_000_000
 /// Tras este rato sin actividad queda encendido, para no gastar en una ventana que nadie usa.
 priv const REST_NS: u64 = 60_000_000_000
 /// Pasos entre apagado y encendido: solo se redibuja cuando cambia de paso.
-pub const BLINK_STEPS: u64 = 12
+pub const BLINK_STEPS: u64 = 3
 
 priv fn smooth(x: f32) -> f32 { x * x * (3.0 - 2.0 * x) }
 

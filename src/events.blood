@@ -595,7 +595,7 @@ priv fn on_field(mut a: App, mut r: Rig, ev: ui.engine.HostEvent, ime: str) need
         a.dirty = true
         return
     }
-    if a.overlay is .Palette | .Closed | .Folder | .Connect | .Fonts(_) && a.hits.len() > 0 {
+    if a.overlay is .Palette | .Closed | .Sessions | .Folder | .Connect | .Fonts(_) && a.hits.len() > 0 {
         let n = a.hits.len()
         a.picked = if step > 0 { (a.picked + 1) % n } else { (a.picked + n - 1) % n }
         a.dirty = true
@@ -691,10 +691,11 @@ priv fn accept(mut a: App, mut r: Rig) needs { Sys } {
     let typed: str = a.query.trim().clone()
     a.query = ""
     match move was {
-        .Palette | .Closed | .Folder | .Connect => {
+        .Palette | .Closed | .Sessions | .Folder | .Connect => {
             if a.picked < a.hits.len() {
                 match a.hits[a.picked] {
                     .Closed(c) => reopen(mut a, mut r, c),
+                    .Past(n) => resume_past(mut a, mut r, a.past[n].clone()),
                     .Dir(d) => new_vein(mut a, mut r, a.start_shell() ?? a.shells[0].shell, a.dirs[d].clone()),
                     .Command(c) => run(mut a, mut r, a.commands[c].action),
                     .Vein(n) => go_vein(mut a, mut r, n),
@@ -898,6 +899,7 @@ priv fn news_go(mut a: App, mut r: Rig) needs { Sys } {
         .Appearance => { run(mut a, mut r, .Settings); show_section(mut a, .Appearance) }
         .Connect => run(mut a, mut r, .Connect),
         .Palette => run(mut a, mut r, .Palette),
+        .Resume => run(mut a, mut r, .Resume),
         .Stay => {}
     }
 }
@@ -1147,19 +1149,20 @@ pub fn run(mut a: App, mut r: Rig, act: Action) needs { Sys } {
             else if a.files.host is .Some(h) { open_files(mut a, mut r, h.clone(), "") }
             else { toast(mut a, a.t("Open a session first")); run(mut a, mut r, .Connect) }
         }
-        .Palette | .Usage | .Connect | .Closed | .OpenIn => {
+        .Palette | .Usage | .Connect | .Closed | .Resume | .OpenIn => {
             close_find(mut a)
             a.query = ""
             a.picked = 0
             a.dirs = []
             a.dirs_for = ""
             if act is .Palette { a.refresh_scripts() }
+            if act is .Resume { a.past = list_past(a.home); a.wall = (std.time.wall_ns() / 1_000_000_000).to_u64() }
             if act is .OpenIn {
                 let from: str = if focus is .Some(i) && !(a.panes[i].shell is .Wsl) { a.panes[i].cwd.clone() } else { a.home.clone() }
                 let sep = if std.os.windows() { "\\" } else { "/" }
                 a.query = if from.ends_with(sep) { from } else { "$from$sep" }
             }
-            a.overlay = match act { .Usage => .Usage, .Connect => .Connect, .Closed => .Closed, .OpenIn => .Folder, _ => .Palette }
+            a.overlay = match act { .Usage => .Usage, .Connect => .Connect, .Closed => .Closed, .Resume => .Sessions, .OpenIn => .Folder, _ => .Palette }
             a.refresh_hits()
             relayout(mut a, mut r)
         }

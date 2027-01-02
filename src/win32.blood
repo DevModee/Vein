@@ -22,6 +22,10 @@ pub extern service Win32 {
     @target(os: "windows")
     priv fn current_process() -> u32 = "GetCurrentProcessId";
     @target(os: "windows")
+    priv fn flash(@ptr info: [u32]) -> i32 = "FlashWindowEx";
+    @target(os: "windows")
+    priv fn set_env(@ptr name: [u8], @ptr value: [u8]) -> i32 = "SetEnvironmentVariableA";
+    @target(os: "windows")
     priv fn set_attribute(hwnd: u64, attr: u32, mut value: u32, size: u32) -> i32 = "DwmSetWindowAttribute";
     @target(os: "windows")
     priv fn window_dpi(hwnd: u64) -> u32 = "GetDpiForWindow";
@@ -44,4 +48,18 @@ pub extern service Win32 {
     priv fn update_state() -> i32 = "vein_update_state";
     @target(os: "windows")
     priv fn relaunch() -> i32 = "vein_update_relaunch";
+}
+
+/// Lo que pide `FlashWindowEx` para hacer titilar el botón hasta que la ventana vuelva adelante.
+pub fn flash_info(hwnd: u64) -> [u32; 8] {
+    // Tamaño, relleno, ventana en dos mitades, título y barra hasta que vuelva, y sin límite de veces.
+    [32u32, 0u32, (hwnd & 0xFFFF_FFFF).to_u32(), (hwnd >> 32).to_u32(), 15u32, 0u32, 0u32, 0u32]
+}
+
+/// Si ahora hay más paneles esperando una respuesta que antes. Cada letra es el estado de un panel.
+pub fn newly_waiting(before: str, after: str) -> bool {
+    let (a, b): (u64, u64) = (0, 0)
+    for c in before.chars() { if c == 'e' { a += 1 } }
+    for c in after.chars() { if c == 'e' { b += 1 } }
+    b > a
 }

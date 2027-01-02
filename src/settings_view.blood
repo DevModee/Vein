@@ -345,6 +345,7 @@ priv fn draw_terminal(a: App, mut v: ui.View<Msg>, w: f32) {
     toggle(a, mut v, .Ligatures, a.t("Ligatures"), a.t("Joins signs like != and => in Maple Mono. Other fonts keep their own."))
     stepper(a, mut v, .Padding, a.t("Margin"), "", " pt")
     segments(a, mut v, .Cursor, a.t("Cursor"), "")
+    if std.os.target() is .Windows { toggle(a, mut v, .ClearType, a.t("ClearType text"), a.t("Colored edges sharpen letters on some screens. Uses about 50 MB more. Applies when Vein opens again.")) }
     toggle(a, mut v, .CursorBlink, a.t("Blinking cursor"), "")
     stepper(a, mut v, .DimInactive, a.t("Dim the other panes"), "", "%")
     stepper(a, mut v, .Scrollback, a.t("Lines to remember"), a.t("For new panes"), "")

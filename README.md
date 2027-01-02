@@ -8,7 +8,11 @@ A native terminal written in [Blood](https://blood-lang.org). Tabs are called ve
 
 Download the file for your system from [Releases](https://github.com/DevModee/Vein/releases).
 
-**Windows, x86_64.** Unzip `vein-windows-x86_64.zip` and double-click `Install.cmd`. Vein appears in the Start menu, as `vein` in Win+R and as "Open in Vein" when you right-click a folder. No administrator rights needed. `Install.cmd -NoExplorer` skips the right-click entry and `Install.cmd -Uninstall` removes Vein but keeps your session and settings. The program is not signed, so SmartScreen may warn you the first time.
+**Windows, x86_64.** Paste this in PowerShell and press Enter:
+
+    irm https://raw.githubusercontent.com/DevModee/Vein/main/scripts/get.ps1 | iex
+
+It downloads the latest release, checks it against `SHA256SUMS.txt` and installs it for your user. To do it by hand, unzip `vein-windows-x86_64.zip` and double-click `Install.cmd`. Vein appears in the Start menu, as `vein` in Win+R and as "Open in Vein" when you right-click a folder. No administrator rights needed. `Install.cmd -NoExplorer` skips the right-click entry and `Install.cmd -Uninstall` removes Vein but keeps your session and settings. The program is not signed, so SmartScreen may warn you the first time.
 
 On Windows 11, run `Install.cmd -DefaultTerminal` to make Vein the default for your user. Run `Install.cmd -RestoreTerminal` to undo it. Uninstalling also restores the previous choice if Vein is still selected.
 
@@ -56,7 +60,11 @@ FTP, Telnet, serial ports and scripts run on macOS and Linux only. Saved session
 
 ## Knowing which vein needs you
 
-Each vein in the sidebar has a pulse. It is slow while its program works and fast and bright when it is waiting for your answer. After three minutes of waiting it stops moving and stays lit. `Ctrl+Shift+J`, or `⇧⌘J`, jumps to the next vein that needs you. Turning animations off leaves the pulses still.
+Each vein in the sidebar has a pulse. It is slow while its program works and fast and bright when it is waiting for your answer. After three minutes of waiting it stops moving and stays lit. `Ctrl+Shift+J`, or `⇧⌘J`, jumps to the next vein that needs you. Turning animations off leaves the pulses still. On Windows the taskbar button also flashes when one starts waiting while you are in another program.
+
+## Resuming an agent session
+
+`Ctrl+Shift+A`, or `⇧⌘A`, lists your newest Claude Code and Codex conversations with their folder and age. Type to narrow them and press Enter: Vein opens a vein in that folder and runs `claude --resume` or `codex resume` there. It reads the files those programs keep on your computer and sends nothing anywhere.
 
 ## What's new
 

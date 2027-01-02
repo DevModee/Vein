@@ -67,6 +67,8 @@ pub enum Overlay {
     Palette,
     /// Venas cerradas que se pueden reabrir.
     Closed,
+    /// Conversaciones de agentes que se pueden retomar.
+    Sessions,
     /// Elegir una carpeta para una vena nueva.
     Folder,
     Files,
@@ -276,6 +278,9 @@ pub struct App {
     /// Un clic en un botón lo edita en vez de enviarlo.
     pub bar_edit: bool = false,
     /// Carpetas que ofrece el selector, y el texto para el que se buscaron.
+    /// Las sesiones que ofrece la paleta y la hora en que se listaron.
+    pub past: Vec<Past>,
+    pub wall: u64,
     pub dirs: Vec<str>,
     pub dirs_for: str,
     pub overlay: Overlay,
@@ -316,7 +321,7 @@ pub struct App {
 
 /// Una fila de la paleta: un comando, una letra, una vena abierta, una cerrada o una carpeta.
 @derive(Copy, Eq)
-pub enum Hit { Command(u64), Vein(u64), Closed(u64), Dir(u64), Host(u64), Alias(u64), Typed, Font(u64) }
+pub enum Hit { Command(u64), Vein(u64), Closed(u64), Dir(u64), Host(u64), Alias(u64), Typed, Font(u64), Past(u64) }
 
 pub fn App.pane_ix(a: App, id: u64) -> Option<u64> {
     for i in 0..a.panes.len() { if a.panes[i].id == id { return .Some(i) } }
@@ -562,6 +567,12 @@ pub fn App.refresh_hits(mut a: App) {
     if a.overlay is .Fonts(o) {
         let list = a.font_list(o)
         for i in 0..list.len() { if matches(list[i], a.query) { out.push(.Font(i)) } }
+        a.hits = move out
+        if a.picked >= a.hits.len() { a.picked = 0 }
+        return
+    }
+    if a.overlay is .Sessions {
+        for i in 0..a.past.len() { if matches("${a.past[i].title} ${a.past[i].cwd} ${a.past[i].agent.label()}", a.query) { out.push(.Past(i)) } }
         a.hits = move out
         if a.picked >= a.hits.len() { a.picked = 0 }
         return

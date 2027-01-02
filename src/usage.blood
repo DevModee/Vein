@@ -240,7 +240,7 @@ pub fn Usage.begin(mut u: Usage, home: str, index: str) needs { std.sys.Fs, std.
     u.phase = .Listing
 }
 
-priv fn read_part(path: str, at: u64, n: u64, mut into: std.bytes.Bytes) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+pub fn read_part(path: str, at: u64, n: u64, mut into: std.bytes.Bytes) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
     let fd = std.sys.Fs.open(path, .Read)?
     defer std.sys.close_quiet(move fd)
     std.sys.Fs.read_at(fd, at, n, mut into)?

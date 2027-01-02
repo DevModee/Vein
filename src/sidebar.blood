@@ -16,6 +16,7 @@ pub fn draw_sidebar(a: App, mut v: ui.View<Msg>) {
         }
         action_row(a, mut v, "connect", "network", a.t("Connect to…"), keys_of(a, .Connect), false, .Do(.Connect))
         action_row(a, mut v, "find", "magnifyingglass", a.t("Search"), keys_of(a, .Palette), false, .Do(.Palette))
+        action_row(a, mut v, "resume", "clock.arrow.circlepath", a.t("Resume agent"), keys_of(a, .Resume), false, .Do(.Resume))
         draw_filter(a, mut v)
         draw_list(a, mut v)
         if a.agents.len() > 0 && a.prefs.agent_buttons { draw_agents(a, mut v) }

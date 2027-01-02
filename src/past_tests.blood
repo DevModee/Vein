@@ -1,0 +1,28 @@
+namespace vein
+
+test "una sesión de Claude toma el título puesto y la carpeta" {
+    let head: [u8] = "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"<command-name>x</command-name>\"},\"cwd\":\"E:\\\\Dev\\\\Vein\"}\n{\"message\":{\"role\":\"user\",\"content\":\"arreglá el \\\"pulso\\\"\\nahora\"}}\n"
+    let .Some((title, cwd)) = claude_past(head, "") else { assert false; return }
+    assert title == "arreglá el \"pulso\" ahora" && cwd == "E:\\Dev\\Vein"
+    let tail: [u8] = "{\"type\":\"custom-title\",\"customTitle\":\"Vieja\"}\n{\"type\":\"custom-title\",\"customTitle\":\"Nueva\"}\n"
+    let .Some((named, _)) = claude_past(head, tail) else { assert false; return }
+    assert named == "Nueva"
+    assert claude_past("{\"type\":\"mode\"}\n", "") is .None
+}
+
+test "una sesión de Codex sale de su primer renglón" {
+    let head: [u8] = "{\"type\":\"session_meta\",\"payload\":{\"session_id\":\"ab-12\",\"cwd\":\"/src\"}}\n{}\n"
+    let .Some((id, cwd)) = codex_past(head) else { assert false; return }
+    assert id == "ab-12" && cwd == "/src"
+    assert codex_past("{\"payload\":{\"id\":\"c\",\"cwd\":\"/src\",\"source\":{\"subagent\":{}}}}\n") is .None
+}
+
+test "un número con algo raro no llega al comando" {
+    assert safe_session("0199-abcd") && !safe_session("a; rm -rf x") && !safe_session("--help") && !safe_session("")
+    assert resume_command(.Claude, "ab") == "claude --resume ab" && resume_command(.Codex, "ab") == "codex resume ab"
+    assert ago(20) == "1 min" && ago(7300) == "2 h" && ago(200000) == "2 d"
+}
+
+test "una carpeta se nombra por su último tramo" {
+    assert folder_name("C:\\Users\\Public") == "Public" && folder_name("/src/vein/") == "vein" && folder_name("/") == "/"
+}
